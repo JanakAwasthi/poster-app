@@ -26,13 +26,21 @@ import { supabase } from "@app/lib/supabase/client";
  *
  * Failures carry `detail` — the underlying message (Play Services, Google
  * credential, or Supabase exchange) — so the screens can show what actually
- * went wrong instead of a generic sentence.
+ * went wrong instead of a generic sentence. The native steps follow the
+ * library's documented ladder: `signIn()` (silent) → `createAccount()`
+ * (account list) → `presentExplicitSignIn()` (Sign in with Google dialog);
+ * a device that still has no usable Google account gets a plain-language
+ * hint instead of the raw response type.
  */
 export const GOOGLE_WEB_CLIENT_ID = (
   process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ?? ""
 ).trim();
 
 export const googleSignInAvailable = GOOGLE_WEB_CLIENT_ID.length > 0;
+
+/** Final-rung failure: nothing on the device could produce a Google credential. */
+const NO_CREDENTIAL_DETAIL =
+  "No Google account could sign in on this device. Add a Google account in Settings, update Google Play Services, and make sure this build's SHA-1 and package com.janakawasthi.poster are registered in Google Cloud Console.";
 
 let configured = false;
 
@@ -76,9 +84,18 @@ export async function signInWithGoogle(): Promise<GoogleSignInResult> {
     if (isNoSavedCredentialFoundResponse(response)) {
       response = await GoogleOneTapSignIn.createAccount();
     }
+    if (isNoSavedCredentialFoundResponse(response)) {
+      response = await GoogleOneTapSignIn.presentExplicitSignIn();
+    }
     if (isCancelledResponse(response)) return { ok: false, error: "cancelled" };
     if (!isSuccessResponse(response)) {
-      return { ok: false, error: "error", detail: describe(response) };
+      return {
+        ok: false,
+        error: "error",
+        detail: isNoSavedCredentialFoundResponse(response)
+          ? NO_CREDENTIAL_DETAIL
+          : describe(response),
+      };
     }
 
     const { idToken } = response.data;

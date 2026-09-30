@@ -742,9 +742,9 @@ export default function PosterDetailScreen() {
               accessibilityLabel="Jump to comments"
             >
               <Ionicons name="chatbubble-outline" size={17} color={palette.inkSoft} />
-              <Text style={styles.actionText}>
-                {commentCount > 0 ? compactCount(commentCount) : "Comments"}
-              </Text>
+              {commentCount > 0 ? (
+                <Text style={styles.actionText}>{compactCount(commentCount)}</Text>
+              ) : null}
             </Pressable>
 
             <Pressable
@@ -768,12 +768,11 @@ export default function PosterDetailScreen() {
 
             <Pressable
               onPress={() => void share()}
-              style={[styles.action, styles.actionSpaced]}
+              style={styles.action}
               accessibilityRole="button"
               accessibilityLabel="Share this notice"
             >
               <Ionicons name="share-outline" size={18} color={palette.inkSoft} />
-              <Text style={styles.actionText}>Share</Text>
             </Pressable>
           </View>
 
@@ -1069,10 +1068,8 @@ const useStyles = makeStyles((palette) =>
     tagText: { fontSize: 12, color: palette.stone },
     actions: {
       flexDirection: "row",
-      flexWrap: "wrap",
       alignItems: "center",
-      gap: 8,
-      rowGap: 8,
+      justifyContent: "space-evenly",
       marginTop: 16,
       paddingTop: 14,
       borderTopWidth: StyleSheet.hairlineWidth,
@@ -1089,7 +1086,6 @@ const useStyles = makeStyles((palette) =>
       borderColor: palette.line,
       backgroundColor: palette.wall,
     },
-    actionSpaced: { marginLeft: "auto" },
     actionLiked: { borderColor: palette.crimson },
     actionSaved: { borderColor: palette.moss },
     actionText: { fontSize: 13, fontWeight: "600", color: palette.inkSoft },

@@ -12,6 +12,7 @@ jest.mock("react-native-nitro-google-signin", () => ({
     checkPlayServices: jest.fn(),
     signIn: jest.fn(),
     createAccount: jest.fn(),
+    presentExplicitSignIn: jest.fn(),
   },
   isCancelledResponse: (response: { type?: string } | null | undefined) =>
     response?.type === "cancelled",
@@ -40,6 +41,9 @@ type Loaded = {
   nitro: Nitro;
   signIn: jest.MockedFunction<Nitro["GoogleOneTapSignIn"]["signIn"]>;
   createAccount: jest.MockedFunction<Nitro["GoogleOneTapSignIn"]["createAccount"]>;
+  presentExplicitSignIn: jest.MockedFunction<
+    Nitro["GoogleOneTapSignIn"]["presentExplicitSignIn"]
+  >;
   checkPlayServices: jest.MockedFunction<Nitro["GoogleOneTapSignIn"]["checkPlayServices"]>;
   configure: jest.MockedFunction<Nitro["GoogleOneTapSignIn"]["configure"]>;
 };
@@ -62,6 +66,7 @@ async function load(clientId: string | undefined): Promise<Loaded> {
     nitro,
     signIn: jest.mocked(nitro.GoogleOneTapSignIn.signIn),
     createAccount: jest.mocked(nitro.GoogleOneTapSignIn.createAccount),
+    presentExplicitSignIn: jest.mocked(nitro.GoogleOneTapSignIn.presentExplicitSignIn),
     checkPlayServices: jest.mocked(nitro.GoogleOneTapSignIn.checkPlayServices),
     configure: jest.mocked(nitro.GoogleOneTapSignIn.configure),
   };
@@ -136,6 +141,33 @@ describe("signInWithGoogle", () => {
 
     expect(await app.mod.signInWithGoogle()).toEqual({ ok: true });
     expect(app.createAccount).toHaveBeenCalledTimes(1);
+    expect(app.presentExplicitSignIn).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the explicit sign-in dialog when nothing is saved", async () => {
+    const app = await load(CLIENT_ID);
+    app.checkPlayServices.mockResolvedValue(undefined);
+    app.signIn.mockResolvedValue(response(NO_SAVED));
+    app.createAccount.mockResolvedValue(response(NO_SAVED));
+    app.presentExplicitSignIn.mockResolvedValue(response(SUCCESS));
+    app.client.configure({ session: null });
+
+    expect(await app.mod.signInWithGoogle()).toEqual({ ok: true });
+    expect(app.presentExplicitSignIn).toHaveBeenCalledTimes(1);
+  });
+
+  it("explains when no Google account can be used at all", async () => {
+    const app = await load(CLIENT_ID);
+    app.checkPlayServices.mockResolvedValue(undefined);
+    app.signIn.mockResolvedValue(response(NO_SAVED));
+    app.createAccount.mockResolvedValue(response(NO_SAVED));
+    app.presentExplicitSignIn.mockResolvedValue(response(NO_SAVED));
+
+    expect(await app.mod.signInWithGoogle()).toEqual({
+      ok: false,
+      error: "error",
+      detail: expect.stringContaining("No Google account could sign in"),
+    });
   });
 
   it("maps a user-cancelled sheet without touching Supabase", async () => {
