@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -47,6 +47,7 @@ export default function MessagesScreen() {
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
 
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -71,13 +72,14 @@ export default function MessagesScreen() {
     }
   }, []);
 
-  // The load is a nested async IIFE so the setStates stay out of the
-  // effect body.
-  useEffect(() => {
-    void (async () => {
-      await run();
-    })();
-  }, [run]);
+  // Refetch on every focus (mount included): mark-read inside the thread
+  // updates conversation_participants, which emits no messages event — the
+  // badges reconcile from the focus query, never from the socket alone.
+  useFocusEffect(
+    useCallback(() => {
+      void run();
+    }, [run]),
+  );
 
   // Live inbox: any messages event refetches (one cheap query) — the
   // server decides what RLS lets this viewer read.
@@ -119,7 +121,17 @@ export default function MessagesScreen() {
     })();
   }
 
+  function goBack() {
+    if (router.canGoBack()) router.back();
+    else router.replace("/");
+  }
+
   function openThread(row: ConversationListItem) {
+    // Optimistic: opening a thread reads it; the badge drops now and the
+    // focus refetch confirms it on the way back.
+    setRows((current) =>
+      current.map((item) => (item.id === row.id ? { ...item, unread: 0 } : item)),
+    );
     router.push({ pathname: "/messages/[id]", params: { id: row.id } });
   }
 
@@ -164,36 +176,63 @@ export default function MessagesScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
       <View style={styles.header}>
-        <Text style={styles.wordmark}>Messages</Text>
+        <View style={styles.topRow}>
+          <Pressable
+            onPress={goBack}
+            style={styles.iconBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+          >
+            <Ionicons name="chevron-back" size={22} color={palette.inkSoft} />
+          </Pressable>
+          <Text style={styles.wordmark}>Messages</Text>
+          <Pressable
+            onPress={() => {
+              if (searchOpen) setQuery("");
+              setSearchOpen((open) => !open);
+            }}
+            style={styles.iconBtn}
+            accessibilityRole="button"
+            accessibilityLabel={searchOpen ? "Close search" : "Search conversations"}
+          >
+            <Ionicons
+              name={searchOpen ? "close" : "search"}
+              size={20}
+              color={palette.inkSoft}
+            />
+          </Pressable>
+        </View>
         <Text style={styles.subtitle}>
           {totalUnread > 0
             ? `${totalUnread} unread · Notes between neighbours · सन्देश`
             : "Notes between neighbours · सन्देश"}
         </Text>
-        <View style={styles.searchWrap}>
-          <Ionicons name="search" size={16} color={palette.stone} />
-          <TextInput
-            style={styles.searchInput}
-            value={query}
-            onChangeText={setQuery}
-            placeholder="Search by name"
-            placeholderTextColor={palette.stone}
-            autoCapitalize="none"
-            autoCorrect={false}
-            returnKeyType="search"
-            accessibilityLabel="Search conversations by name"
-          />
-          {query.length > 0 ? (
-            <Pressable
-              onPress={() => setQuery("")}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel="Clear search"
-            >
-              <Ionicons name="close-circle" size={17} color={palette.stone} />
-            </Pressable>
-          ) : null}
-        </View>
+        {searchOpen ? (
+          <View style={styles.searchWrap}>
+            <Ionicons name="search" size={16} color={palette.stone} />
+            <TextInput
+              style={styles.searchInput}
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Search by name"
+              placeholderTextColor={palette.stone}
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="search"
+              accessibilityLabel="Search conversations by name"
+            />
+            {query.length > 0 ? (
+              <Pressable
+                onPress={() => setQuery("")}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Clear search"
+              >
+                <Ionicons name="close-circle" size={17} color={palette.stone} />
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
       </View>
 
       <FlatList
@@ -329,7 +368,15 @@ const useStyles = makeStyles((palette) =>
       borderBottomColor: palette.line,
       gap: 2,
     },
-    wordmark: { fontSize: 24, fontWeight: "800", color: palette.ink },
+    topRow: { flexDirection: "row", alignItems: "center", gap: 4 },
+    iconBtn: {
+      width: 34,
+      height: 34,
+      alignItems: "center",
+      justifyContent: "center",
+      marginLeft: -8,
+    },
+    wordmark: { flex: 1, fontSize: 24, fontWeight: "800", color: palette.ink },
     subtitle: { fontSize: 13, color: palette.stone },
     searchWrap: {
       flexDirection: "row",

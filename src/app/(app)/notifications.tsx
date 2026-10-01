@@ -1,4 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
+import { router } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -201,6 +202,40 @@ export default function NotificationsScreen() {
     })();
   }
 
+  function goBack() {
+    if (router.canGoBack()) router.back();
+    else router.replace("/");
+  }
+
+  function confirmDelete(item: NotificationRow) {
+    Alert.alert(
+      "Delete this notification?",
+      "It disappears from this list. This cannot be undone.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: () => {
+            const previous = items;
+            setItems((current) => current.filter((row) => row.id !== item.id));
+            void (async () => {
+              const { error } = await supabase
+                .from("notifications")
+                .delete()
+                .eq("id", item.id);
+              if (!mountedRef.current) return;
+              if (error) {
+                setItems(previous);
+                Alert.alert("Could not delete that notification.");
+              }
+            })();
+          },
+        },
+      ],
+    );
+  }
+
   function openItem(item: NotificationRow) {
     const unread = !item.read_at && !readIds.has(item.id);
     if (unread) void markRead([item.id]);
@@ -231,35 +266,34 @@ export default function NotificationsScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
       <View style={styles.header}>
-        <Text style={styles.wordmark}>Notifications</Text>
+        <View style={styles.topRow}>
+          <Pressable
+            onPress={goBack}
+            style={styles.iconBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+          >
+            <Ionicons name="chevron-back" size={22} color={palette.inkSoft} />
+          </Pressable>
+          <Text style={styles.wordmark}>Notifications</Text>
+          <Pressable
+            onPress={markAll}
+            disabled={marking || !anyUnread}
+            style={[
+              styles.iconBtn,
+              (marking || !anyUnread) && styles.iconBtnOff,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Mark all notifications as read"
+          >
+            <Ionicons name="checkmark-done" size={20} color={palette.inkSoft} />
+          </Pressable>
+        </View>
         <Text style={styles.subtitle}>
           {unreadCount > 0
             ? `${unreadCount} unread · Reactions to your notices, new followers, and moderator decisions.`
             : "Reactions to your notices, new followers, and moderator decisions."}
         </Text>
-        <View style={styles.actionsRow}>
-          <Pressable
-            onPress={markAll}
-            disabled={marking || !anyUnread}
-            style={[styles.markAll, (marking || !anyUnread) && styles.markAllDisabledBg]}
-            accessibilityRole="button"
-            accessibilityLabel="Mark all notifications as read"
-          >
-            <Ionicons
-              name="checkmark-done"
-              size={15}
-              color={marking || !anyUnread ? palette.stone : palette.ink}
-            />
-            <Text
-              style={[
-                styles.markAllText,
-                (marking || !anyUnread) && styles.markAllDisabled,
-              ]}
-            >
-              {marking ? "Marking…" : "Mark all as read"}
-            </Text>
-          </Pressable>
-        </View>
       </View>
 
       <FlatList
@@ -278,6 +312,7 @@ export default function NotificationsScreen() {
           return (
             <Pressable
               onPress={() => openItem(item)}
+              onLongPress={() => confirmDelete(item)}
               style={[
                 styles.row,
                 !read && styles.rowUnread,
@@ -287,6 +322,7 @@ export default function NotificationsScreen() {
               accessibilityLabel={
                 read ? sentence : `${sentence}, unread`
               }
+              accessibilityHint="Long-press to delete this notification"
             >
               <View style={[styles.iconBox, read ? styles.iconRead : styles.iconUnread]}>
                 <Ionicons
@@ -364,23 +400,17 @@ const useStyles = makeStyles((palette) =>
       borderBottomColor: palette.line,
       gap: 2,
     },
-    wordmark: { fontSize: 24, fontWeight: "800", color: palette.ink },
-    subtitle: { fontSize: 13, color: palette.stone },
-    actionsRow: { flexDirection: "row", justifyContent: "flex-end", marginTop: 8 },
-    markAll: {
-      flexDirection: "row",
+    topRow: { flexDirection: "row", alignItems: "center", gap: 4 },
+    iconBtn: {
+      width: 34,
+      height: 34,
       alignItems: "center",
-      gap: 6,
-      paddingVertical: 6,
-      paddingHorizontal: 12,
-      borderRadius: 999,
-      backgroundColor: palette.wall,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: palette.line,
+      justifyContent: "center",
+      marginLeft: -8,
     },
-    markAllDisabledBg: { opacity: 0.6 },
-    markAllText: { fontSize: 13, fontWeight: "600", color: palette.ink },
-    markAllDisabled: { color: palette.stone },
+    iconBtnOff: { opacity: 0.35 },
+    wordmark: { flex: 1, fontSize: 24, fontWeight: "800", color: palette.ink },
+    subtitle: { fontSize: 13, color: palette.stone },
     // One hairline-framed sheet hugging its rows, exactly how the web
     // renders the list inside a `.notice` card.
     sheet: {

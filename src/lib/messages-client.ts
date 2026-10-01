@@ -57,6 +57,7 @@ type ProfileBrief = {
 /** One inbox row as the web's `ConversationListItem` shapes it. */
 export type ConversationListItem = {
   id: string;
+  otherUserId: string;
   name: string;
   username: string | null;
   initial: string;
@@ -458,7 +459,8 @@ export async function loadConversationRows(): Promise<
   }
 
   const rows: ConversationListItem[] = conversations.map((row) => {
-    const other = profiles.get(row.user_a === userId ? row.user_b : row.user_a);
+    const otherId = row.user_a === userId ? row.user_b : row.user_a;
+    const other = profiles.get(otherId);
     const preview = latest.get(row.id);
     const name = other?.full_name || other?.username || "Unknown member";
     const subjectTitle = row.subject_poster_id
@@ -467,6 +469,7 @@ export async function loadConversationRows(): Promise<
 
     return {
       id: row.id,
+      otherUserId: otherId,
       name,
       username: other?.username ?? null,
       initial: name.charAt(0).toUpperCase(),

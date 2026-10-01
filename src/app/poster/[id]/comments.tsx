@@ -12,7 +12,6 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
 
 import {
   COMMENT_BODY_MAX,
@@ -22,6 +21,7 @@ import {
   type CommentView,
 } from "@/lib/comments";
 import { relativeTime } from "@/lib/format";
+import { ChatView } from "@app/components/chat-view";
 import { ReportModal } from "@app/components/report-modal";
 import {
   addComment,
@@ -523,7 +523,7 @@ export default function CommentsModal() {
   }
 
   return (
-    <SafeAreaView style={styles.safe} edges={["top", "bottom"]}>
+    <ChatView style={styles.safe}>
       <View style={styles.header}>
         <Text style={styles.title}>Comments</Text>
         <Text style={styles.count}>{count}</Text>
@@ -628,7 +628,7 @@ export default function CommentsModal() {
         label={reporting?.author?.full_name || reporting?.author?.username || "this comment"}
         onClose={() => setReporting(null)}
       />
-    </SafeAreaView>
+    </ChatView>
   );
 }
 

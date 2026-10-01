@@ -15,8 +15,8 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
 
+import { ChatView } from "@app/components/chat-view";
 import { useAuth } from "@app/lib/auth-context";
 import { resolveAvatar } from "@app/lib/image";
 import {
@@ -181,6 +181,11 @@ export default function ConversationThreadScreen() {
               ? current
               : [...current, { ...row, reactions: [] }],
           );
+          // The thread is open, so we are reading this conversation now —
+          // clear its inbox badge (idempotent; covers the peer's send).
+          void supabase.rpc("mark_conversation_read", {
+            p_conversation: conversationId,
+          });
         },
       )
       // A soft delete lands as a row UPDATE: stamp it locally, keeping the
@@ -471,6 +476,8 @@ export default function ConversationThreadScreen() {
   // Newest-first for the inverted list — index 0 renders at the visual
   // bottom, so the newest message sits where the composer is.
   const timeline = useMemo(() => [...messages].reverse(), [messages]);
+  const actionMessage =
+    actionsFor !== null ? messages.find((m) => m.id === actionsFor) ?? null : null;
   const peerName = payload
     ? payload.peer.fullName || payload.peer.username
     : "member";
@@ -479,17 +486,17 @@ export default function ConversationThreadScreen() {
 
   if (status === "loading") {
     return (
-      <SafeAreaView style={styles.safe} edges={["top"]}>
+      <ChatView style={styles.safe}>
         <View style={styles.stateBox}>
           <ActivityIndicator size="large" color={palette.inkSoft} />
         </View>
-      </SafeAreaView>
+      </ChatView>
     );
   }
 
   if (status === "missing" || !payload) {
     return (
-      <SafeAreaView style={styles.safe} edges={["top"]}>
+      <ChatView style={styles.safe}>
         <View style={styles.stateBox}>
           <Text style={styles.stateText}>
             That conversation is no longer available.
@@ -498,12 +505,12 @@ export default function ConversationThreadScreen() {
             <Text style={styles.retryText}>Go back</Text>
           </Pressable>
         </View>
-      </SafeAreaView>
+      </ChatView>
     );
   }
 
   return (
-    <SafeAreaView style={styles.safe} edges={["top"]}>
+    <ChatView style={styles.safe} keyboard>
       <View style={styles.header}>
         <Pressable
           onPress={backToMessages}
@@ -513,41 +520,53 @@ export default function ConversationThreadScreen() {
         >
           <Ionicons name="chevron-back" size={22} color={palette.inkSoft} />
         </Pressable>
-        <View style={styles.avatar}>
-          {peerAvatar ? (
-            <Image source={{ uri: peerAvatar }} style={styles.avatarImage} />
-          ) : (
-            <Text style={styles.avatarInitial}>
-              {peerName.charAt(0).toUpperCase()}
-            </Text>
-          )}
-        </View>
-        <View style={styles.headerBody}>
-          <View style={styles.nameRow}>
-            <Text style={styles.peerName} numberOfLines={1}>
-              {peerName}
-            </Text>
-            {payload.peer.isVerified ? (
-              <Ionicons name="checkmark-circle" size={13} color={palette.moss} />
-            ) : null}
-          </View>
-          {subject ? (
-            <Pressable
-              onPress={() =>
-                router.push({
-                  pathname: "/poster/[id]",
-                  params: { id: subject.id },
-                })
-              }
-            >
-              <Text style={styles.subject} numberOfLines={1}>
-                Re: {subject.title}
+        <Pressable
+          onPress={() =>
+            router.push({
+              pathname: "/profile/[id]",
+              params: { id: payload.peer.id },
+            })
+          }
+          style={styles.peerBtn}
+          accessibilityRole="button"
+          accessibilityLabel={`Open ${peerName}'s profile`}
+        >
+          <View style={styles.avatar}>
+            {peerAvatar ? (
+              <Image source={{ uri: peerAvatar }} style={styles.avatarImage} />
+            ) : (
+              <Text style={styles.avatarInitial}>
+                {peerName.charAt(0).toUpperCase()}
               </Text>
-            </Pressable>
-          ) : (
-            <Text style={styles.handle}>@{payload.peer.username}</Text>
-          )}
-        </View>
+            )}
+          </View>
+          <View style={styles.headerBody}>
+            <View style={styles.nameRow}>
+              <Text style={styles.peerName} numberOfLines={1}>
+                {peerName}
+              </Text>
+              {payload.peer.isVerified ? (
+                <Ionicons name="checkmark-circle" size={13} color={palette.moss} />
+              ) : null}
+            </View>
+            {subject ? (
+              <Pressable
+                onPress={() =>
+                  router.push({
+                    pathname: "/poster/[id]",
+                    params: { id: subject.id },
+                  })
+                }
+              >
+                <Text style={styles.subject} numberOfLines={1}>
+                  Re: {subject.title}
+                </Text>
+              </Pressable>
+            ) : (
+              <Text style={styles.handle}>@{payload.peer.username}</Text>
+            )}
+          </View>
+        </Pressable>
       </View>
 
       <View style={styles.stage}>
@@ -565,7 +584,6 @@ export default function ConversationThreadScreen() {
               );
             }
             const mine = item.sender_id === selfId;
-            const reactionsOpen = actionsFor === item.id;
             return (
               <View style={[styles.bubbleRow, mine ? styles.rowMine : null]}>
                 <View style={styles.bubbleWrap}>
@@ -641,47 +659,6 @@ export default function ConversationThreadScreen() {
                       })}
                     </View>
                   )}
-
-                  {reactionsOpen ? (
-                    <View
-                      style={[
-                        styles.actionsCard,
-                        mine ? styles.actionsMine : null,
-                      ]}
-                    >
-                      {QUICK_REACTIONS.map((emoji) => (
-                        <Pressable
-                          key={emoji}
-                          onPress={() => void toggleReaction(item.id, emoji)}
-                          style={styles.actionEmojiBtn}
-                          accessibilityRole="button"
-                          accessibilityLabel={`React with ${emoji}`}
-                        >
-                          <Text style={styles.reactionEmoji}>{emoji}</Text>
-                        </Pressable>
-                      ))}
-                      <Pressable
-                        onPress={() => void copyMessage(item)}
-                        style={styles.actionTextBtn}
-                        accessibilityRole="button"
-                      >
-                        <Text style={styles.actionTextBtnLabel}>
-                          {copiedId === item.id ? "Copied" : "Copy"}
-                        </Text>
-                      </Pressable>
-                      {mine ? (
-                        <Pressable
-                          onPress={() => confirmDelete(item)}
-                          style={styles.actionTextBtn}
-                          accessibilityRole="button"
-                        >
-                          <Text style={[styles.actionTextBtnLabel, styles.actionDelete]}>
-                            Delete
-                          </Text>
-                        </Pressable>
-                      ) : null}
-                    </View>
-                  ) : null}
                 </View>
               </View>
             );
@@ -767,8 +744,44 @@ export default function ConversationThreadScreen() {
             accessibilityLabel="Close message actions"
           />
         ) : null}
+
+        {actionMessage ? (
+          <View style={styles.actionsCard}>
+            {QUICK_REACTIONS.map((emoji) => (
+              <Pressable
+                key={emoji}
+                onPress={() => void toggleReaction(actionMessage.id, emoji)}
+                style={styles.actionEmojiBtn}
+                accessibilityRole="button"
+                accessibilityLabel={`React with ${emoji}`}
+              >
+                <Text style={styles.reactionEmoji}>{emoji}</Text>
+              </Pressable>
+            ))}
+            <Pressable
+              onPress={() => void copyMessage(actionMessage)}
+              style={styles.actionTextBtn}
+              accessibilityRole="button"
+            >
+              <Text style={styles.actionTextBtnLabel}>
+                {copiedId === actionMessage.id ? "Copied" : "Copy"}
+              </Text>
+            </Pressable>
+            {actionMessage.sender_id === selfId ? (
+              <Pressable
+                onPress={() => confirmDelete(actionMessage)}
+                style={styles.actionTextBtn}
+                accessibilityRole="button"
+              >
+                <Text style={[styles.actionTextBtnLabel, styles.actionDelete]}>
+                  Delete
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
       </View>
-    </SafeAreaView>
+    </ChatView>
   );
 }
 
@@ -795,6 +808,7 @@ const useStyles = makeStyles((palette) =>
       borderBottomColor: palette.line,
     },
     backBtn: { width: 34, height: 34, alignItems: "center", justifyContent: "center" },
+    peerBtn: { flex: 1, flexDirection: "row", alignItems: "center", gap: 10 },
     avatar: {
       width: 36,
       height: 36,
@@ -860,8 +874,8 @@ const useStyles = makeStyles((palette) =>
     reactionCount: { fontSize: 11, fontWeight: "700", color: palette.inkSoft },
     actionsCard: {
       position: "absolute",
-      bottom: 36,
-      left: 0,
+      bottom: 128,
+      alignSelf: "center",
       backgroundColor: palette.card,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: palette.line,
@@ -871,7 +885,6 @@ const useStyles = makeStyles((palette) =>
       alignItems: "center",
       gap: 2,
     },
-    actionsMine: { left: undefined, right: 0 },
     actionEmojiBtn: { width: 34, height: 34, alignItems: "center", justifyContent: "center" },
     actionTextBtn: {
       paddingHorizontal: 8,

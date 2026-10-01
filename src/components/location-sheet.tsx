@@ -4,7 +4,6 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -72,10 +71,7 @@ export function LocationSheet({
       statusBarTranslucent
     >
       <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Dismiss">
-        <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
-          style={styles.kav}
-        >
+        <KeyboardAvoidingView behavior="padding" style={styles.kav}>
           <Pressable style={styles.sheet} onPress={() => {}}>
             <View style={styles.handle} />
 

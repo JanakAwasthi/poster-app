@@ -79,20 +79,12 @@ export function FeedList({
     async (mode: Mode) => {
       const requestId = ++requestRef.current;
       try {
-        const page = await loadFeedPage(
-          {
-            tab,
-            cursor: mode === "more" ? cursorRef.current : null,
-            lat: fix?.ok === true ? fix.lat : undefined,
-            lng: fix?.ok === true ? fix.lng : undefined,
-          },
-          // Owner-directed: the Home "Latest" wall must not replay in the
-          // same order every visit, so each load (reset/refresh/more) shuffles
-          // that tab's page presentation. Every other tab — Trending, Nearby,
-          // For You and the Profile Saved/Liked screens — keeps its
-          // meaningful server order.
-          { shuffle: tab === "latest" },
-        );
+        const page = await loadFeedPage({
+          tab,
+          cursor: mode === "more" ? cursorRef.current : null,
+          lat: fix?.ok === true ? fix.lat : undefined,
+          lng: fix?.ok === true ? fix.lng : undefined,
+        });
         if (requestId !== requestRef.current) return;
         cursorRef.current = page.nextCursor;
         setHasMore(page.nextCursor !== null);

@@ -192,19 +192,25 @@ function publishErrorMessage(error: string, isEdit: boolean): string {
   return isEdit ? "Could not save your changes. Try again." : "Could not publish your poster. Try again.";
 }
 
-function DefaultLabel({ label }: { label: string }) {
+function DefaultLabel({ label, required }: { label: string; required?: boolean }) {
   const { styles } = useStyles();
-  return <Text style={styles.label}>{label}</Text>;
+  return (
+    <Text style={styles.label}>
+      {label}
+      {required ? <Text style={styles.labelRequired}> *</Text> : null}
+    </Text>
+  );
 }
 
 function Field({
   label,
+  required,
   ...props
-}: { label: string } & TextInputProps) {
+}: { label: string; required?: boolean } & TextInputProps) {
   const { palette, styles } = useStyles();
   return (
     <View style={styles.field}>
-      <DefaultLabel label={label} />
+      <DefaultLabel label={label} required={required} />
       <TextInput
         placeholderTextColor={palette.stone}
         style={styles.input}
@@ -909,6 +915,7 @@ export default function CreateScreen() {
             <View style={styles.stepBlock}>
               <Field
                 label="Title"
+                required
                 value={title}
                 onChangeText={setTitle}
                 placeholder="Two-bedroom flat near Ratna Park"
@@ -932,6 +939,7 @@ export default function CreateScreen() {
 
           {step === 0 ? (
             <View style={styles.stepBlock}>
+              <DefaultLabel label="Category" required />
               <View style={styles.chipWrap}>
                 {categories.map((item) => {
                   const active = item.id === categoryId;
@@ -1205,6 +1213,7 @@ const useStyles = makeStyles((palette) =>
       textTransform: "uppercase",
       color: palette.stone,
     },
+    labelRequired: { color: palette.crimson },
     input: {
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: palette.line,
