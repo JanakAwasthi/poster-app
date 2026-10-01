@@ -25,6 +25,12 @@ import { makeStyles } from "@app/lib/theme-context";
  * client-side port of the web feed — same rows, cursors and ranking as
  * `poster/src/lib/actions/feed.ts`.
  *
+ * The default filter is *none*: `tab` starts null (no pill active) and the
+ * wall shows Latest under the shuffled, follows-first presentation — random
+ * on every refresh, followed creators' notices on top, like Facebook's feed.
+ * Tapping the active pill deselects back to the default wall; any other pill
+ * pins its own (unshuffled) tab.
+ *
  * Header: the Poster title + search + bell stay pinned at the top; the
  * filter ribbon (Latest/Trending/Nearby/For You) collapses upward while
  * scrolling down and slides back in on scroll-up or at the top — a pure
@@ -56,7 +62,7 @@ const SCROLL_DEADZONE = 6;
 export default function HomeScreen() {
   const { user } = useAuth();
   const { styles } = useStyles();
-  const [tab, setTab] = useState<FeedTab>("latest");
+  const [tab, setTab] = useState<FeedTab | null>(null);
   const [fix, setFix] = useState<DeviceFix | null>(null);
   const [geo, setGeo] = useState<"ok" | "denied" | "blocked" | "unavailable" | null>(
     null,
@@ -152,8 +158,10 @@ export default function HomeScreen() {
   }
 
   function chooseTab(key: FeedTab) {
-    setTab(key);
-    if (key === "nearby") void ensureFix();
+    // Tap the active pill to deselect back to the default (shuffled) wall.
+    const next = tab === key ? null : key;
+    setTab(next);
+    if (next === "nearby") void ensureFix();
   }
 
   function retryFix() {
@@ -222,7 +230,7 @@ export default function HomeScreen() {
       </View>
 
       <FeedList
-        key={`${tab}:${cityVersion}`}
+        key={`${tab ?? "default"}:${cityVersion}`}
         tab={tab}
         fix={fix}
         geo={geo}

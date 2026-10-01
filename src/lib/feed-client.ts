@@ -19,10 +19,11 @@ import { supabase } from "@app/lib/supabase/client";
  * transport differs (direct PostgREST instead of a Server Function POST).
  * No mobile-only business rules — when the web's feed logic changes, port
  * the change here in the same commit. The single deliberate exception is
- * the presentation shuffle in `loadFeedPage({ ..., }, { shuffle })`: the
- * owner asked for the Home wall to look different on every refresh, so the
- * *display* order of a page can be randomised while the query, cursor and
- * server order stay byte-identical to web.
+ * the presentation pass in `loadFeedPage({ ..., }, { shuffle, followsFirst })`:
+ * the owner asked for the Home wall to look different on every refresh, so
+ * the *display* order of a page can be randomised (and followed creators
+ * surfaced first) while the query, cursor and server order stay
+ * byte-identical to web.
  */
 
 const COLUMNS = `
@@ -601,7 +602,7 @@ function shuffleInPlace<T>(rows: T[]): void {
 
 export async function loadFeedPage(
   query: FeedQuery,
-  opts?: { shuffle?: boolean },
+  opts?: { shuffle?: boolean; followsFirst?: boolean },
 ): Promise<FeedPage> {
   const { data: sessionData } = await supabase.auth.getSession();
   const userId = sessionData.session?.user.id ?? null;
@@ -610,7 +611,7 @@ export async function loadFeedPage(
 
   const { rows, nextCursor } = await selectPage(query, userId, profileCity);
 
-  const items = rows.map((row) => ({
+  let items = rows.map((row) => ({
     ...(row as FeedItem),
     liked: false,
     saved: false,
@@ -620,10 +621,45 @@ export async function loadFeedPage(
   // Presentation-only randomisation: `nextCursor` above was derived from the
   // unshuffled, canonical page, so keyset/offset paging keeps working — only
   // the order the items are shown in changes, and only per load.
-  if (opts?.shuffle) shuffleInPlace(items);
+  if (opts?.followsFirst && userId && items.length > 1) {
+    items = await followsFirst(items, userId);
+  } else if (opts?.shuffle) {
+    shuffleInPlace(items);
+  }
 
   await attachMeta(items);
   await attachViewerState(userId, items);
 
   return { items, nextCursor };
+}
+
+/**
+ * Splits a page so notices from followed creators come first (in server
+ * order) and shuffles the rest — the default Home wall's "Facebook-like"
+ * presentation. Cursor-independent, so it stays display-only; a failed
+ * follows lookup degrades to a plain shuffle rather than losing randomness.
+ */
+async function followsFirst(items: FeedItem[], userId: string): Promise<FeedItem[]> {
+  const creatorIds = [...new Set(items.map((item) => item.creator_id))];
+  const followed = new Set<string>();
+  try {
+    // Same table/columns as forYouPage's follow lookup, but scoped to just
+    // the creators on this page — one small query either way.
+    const { data, error } = await supabase
+      .from("follows")
+      .select("followee_id")
+      .eq("follower_id", userId)
+      .in("followee_id", creatorIds);
+    if (error) throw error;
+    for (const row of data ?? []) followed.add(row.followee_id);
+  } catch {
+    const shuffled = [...items];
+    shuffleInPlace(shuffled);
+    return shuffled;
+  }
+
+  const leading = items.filter((item) => followed.has(item.creator_id));
+  const rest = items.filter((item) => !followed.has(item.creator_id));
+  shuffleInPlace(rest);
+  return [...leading, ...rest];
 }

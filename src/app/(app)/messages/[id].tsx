@@ -14,7 +14,9 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ChatView } from "@app/components/chat-view";
 import { useAuth } from "@app/lib/auth-context";
@@ -61,8 +63,18 @@ import {
  */
 const TYPING_TRACK_MS = 1200;
 const TYPING_IDLE_MS = 2500;
+/** Message menu geometry: fixed width; height is measured once mounted. */
+const MENU_W = 236;
+const MENU_H_EST = 88;
+const MENU_GAP = 8;
 
 type Status = "loading" | "ready" | "missing";
+/** Window-space rect of the bubble a menu is anchored to. */
+type AnchorRect = { x: number; y: number; w: number; h: number };
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), Math.max(min, max));
+}
 
 /**
  * Back always lands on the inbox: a thread can arrive from a push or
@@ -80,6 +92,8 @@ export default function ConversationThreadScreen() {
   const conversationId = typeof id === "string" ? id : "";
   const { session } = useAuth();
   const selfId = session?.user.id ?? null;
+  const insets = useSafeAreaInsets();
+  const { width: windowW, height: windowH } = useWindowDimensions();
 
   const [status, setStatus] = useState<Status>("loading");
   const [payload, setPayload] = useState<ThreadPayload | null>(null);
@@ -90,14 +104,25 @@ export default function ConversationThreadScreen() {
   const [hasMore, setHasMore] = useState(false);
   const [peerOnline, setPeerOnline] = useState(false);
   const [peerTyping, setPeerTyping] = useState(false);
-  /** Message id whose action overlay is open (one at a time). */
-  const [actionsFor, setActionsFor] = useState<string | null>(null);
+  /** Open message menu: the message id plus the bubble's window-space rect. */
+  const [menu, setMenu] = useState<{ id: string; anchor: AnchorRect } | null>(
+    null,
+  );
+  /** Measured menu height — vertical placement depends on it. */
+  const [menuHeight, setMenuHeight] = useState(MENU_H_EST);
+  /** Measured overlay size — clamping depends on it (window until then). */
+  const [menuArea, setMenuArea] = useState<{ w: number; h: number } | null>(
+    null,
+  );
   /** Message id whose body was just copied (swap Copy → Copied briefly). */
   const [copiedId, setCopiedId] = useState<string | null>(null);
   /** Floating "jump to latest" while the reader is scrolled away. */
   const [showJump, setShowJump] = useState(false);
 
   const listRef = useRef<FlatList<MessageView> | null>(null);
+  // Bubble views by message id — the menu measures its own bubble through
+  // these, so the anchor follows the row wherever the list put it.
+  const bubbleRefs = useRef(new Map<string, View>());
   // Timestamp of the newest message we hold — the reconnect catch-up keys on it.
   const lastSeen = useRef<string | null>(null);
   // Presence plumbing lives in the channel's closure; the composer only ever
@@ -363,6 +388,21 @@ export default function ConversationThreadScreen() {
   }
 
   /**
+   * Opens the action menu anchored to this message's own bubble (tap or
+   * long-press, WhatsApp/Messenger style): the bubble's window rect drives
+   * placement, so the menu can never land somewhere it is clipped.
+   */
+  function openActions(message: MessageView) {
+    if (message.deleted_at) return;
+    const node = bubbleRefs.current.get(message.id);
+    if (!node) return;
+    node.measureInWindow((x, y, w, h) => {
+      if (!mountedRef.current) return;
+      setMenu({ id: message.id, anchor: { x, y, w, h } });
+    });
+  }
+
+  /**
    * Two-step delete: the confirm dialog plays the web's "arm then confirm"
    * role. The action result carries the tombstoned row, so both our copy
    * and the realtime UPDATE echo reconcile to the same state.
@@ -371,7 +411,7 @@ export default function ConversationThreadScreen() {
     if (!payload || message.deleted_at || message.sender_id !== payload.selfId) {
       return;
     }
-    setActionsFor(null);
+    setMenu(null);
     Alert.alert(
       "Delete this message?",
       "Both members will see it as removed. This cannot be undone.",
@@ -423,7 +463,7 @@ export default function ConversationThreadScreen() {
     const next = !message.reactions.some(
       (r) => r.emoji === emoji && r.userIds.includes(payload.selfId),
     );
-    setActionsFor(null);
+    setMenu(null);
     setMessages((current) => patchReaction(current, messageId, emoji, payload.selfId, next));
 
     const result = await toggleMessageReaction(messageId, emoji, next);
@@ -476,8 +516,26 @@ export default function ConversationThreadScreen() {
   // Newest-first for the inverted list — index 0 renders at the visual
   // bottom, so the newest message sits where the composer is.
   const timeline = useMemo(() => [...messages].reverse(), [messages]);
-  const actionMessage =
-    actionsFor !== null ? messages.find((m) => m.id === actionsFor) ?? null : null;
+  const actionMessage = menu
+    ? messages.find((m) => m.id === menu.id) ?? null
+    : null;
+
+  // Menu placement in the overlay's own coordinates (its origin sits inside
+  // the safe-area padding, so window rects are shifted by the insets).
+  // Prefer above the bubble, flip below when clipped, then clamp to the
+  // overlay — the menu can hug the message but never leave the screen.
+  let menuLeft = MENU_GAP;
+  let menuTop = MENU_GAP;
+  if (menu && actionMessage) {
+    const localX = menu.anchor.x - insets.left;
+    const localY = menu.anchor.y - insets.top;
+    const areaW = menuArea?.w ?? windowW;
+    const areaH = menuArea?.h ?? windowH - insets.top - insets.bottom;
+    menuLeft = clamp(localX, MENU_GAP, areaW - MENU_W - MENU_GAP);
+    menuTop = localY - menuHeight - MENU_GAP;
+    if (menuTop < MENU_GAP) menuTop = localY + menu.anchor.h + MENU_GAP;
+    menuTop = clamp(menuTop, MENU_GAP, areaH - menuHeight - MENU_GAP);
+  }
   const peerName = payload
     ? payload.peer.fullName || payload.peer.username
     : "member";
@@ -588,9 +646,12 @@ export default function ConversationThreadScreen() {
               <View style={[styles.bubbleRow, mine ? styles.rowMine : null]}>
                 <View style={styles.bubbleWrap}>
                   <Pressable
-                    onLongPress={() => {
-                      if (!item.deleted_at) setActionsFor(item.id);
+                    ref={(node) => {
+                      if (node) bubbleRefs.current.set(item.id, node);
+                      else bubbleRefs.current.delete(item.id);
                     }}
+                    onPress={() => openActions(item)}
+                    onLongPress={() => openActions(item)}
                     delayLongPress={350}
                     style={[
                       styles.bubble,
@@ -669,6 +730,12 @@ export default function ConversationThreadScreen() {
           onScroll={(event) => {
             setShowJump(event.nativeEvent.contentOffset.y > 200);
           }}
+          onScrollBeginDrag={() => {
+            if (menu) setMenu(null);
+          }}
+          onMomentumScrollBegin={() => {
+            if (menu) setMenu(null);
+          }}
           scrollEventThrottle={120}
           keyboardShouldPersistTaps="handled"
           ListHeaderComponent={
@@ -736,51 +803,71 @@ export default function ConversationThreadScreen() {
             </Pressable>
           </View>
         </View>
+      </View>
 
-        {actionsFor !== null ? (
+      {menu && actionMessage ? (
+        <View
+          style={styles.menuOverlay}
+          onLayout={(event) =>
+            setMenuArea({
+              w: event.nativeEvent.layout.width,
+              h: event.nativeEvent.layout.height,
+            })
+          }
+          pointerEvents="box-none"
+        >
           <Pressable
-            onPress={() => setActionsFor(null)}
+            onPress={() => setMenu(null)}
             style={styles.backdrop}
             accessibilityLabel="Close message actions"
           />
-        ) : null}
-
-        {actionMessage ? (
-          <View style={styles.actionsCard}>
-            {QUICK_REACTIONS.map((emoji) => (
-              <Pressable
-                key={emoji}
-                onPress={() => void toggleReaction(actionMessage.id, emoji)}
-                style={styles.actionEmojiBtn}
-                accessibilityRole="button"
-                accessibilityLabel={`React with ${emoji}`}
-              >
-                <Text style={styles.reactionEmoji}>{emoji}</Text>
-              </Pressable>
-            ))}
-            <Pressable
-              onPress={() => void copyMessage(actionMessage)}
-              style={styles.actionTextBtn}
-              accessibilityRole="button"
+          <View
+            onLayout={(event) => setMenuHeight(event.nativeEvent.layout.height)}
+            style={[styles.actionsCard, { left: menuLeft, top: menuTop }]}
+          >
+            <View style={styles.menuReactions}>
+              {QUICK_REACTIONS.map((emoji) => (
+                <Pressable
+                  key={emoji}
+                  onPress={() => void toggleReaction(actionMessage.id, emoji)}
+                  style={styles.actionEmojiBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel={`React with ${emoji}`}
+                >
+                  <Text style={styles.reactionEmoji}>{emoji}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <View
+              style={[
+                styles.menuActions,
+                actionMessage.sender_id !== selfId && styles.menuActionsSingle,
+              ]}
             >
-              <Text style={styles.actionTextBtnLabel}>
-                {copiedId === actionMessage.id ? "Copied" : "Copy"}
-              </Text>
-            </Pressable>
-            {actionMessage.sender_id === selfId ? (
               <Pressable
-                onPress={() => confirmDelete(actionMessage)}
+                onPress={() => void copyMessage(actionMessage)}
                 style={styles.actionTextBtn}
                 accessibilityRole="button"
               >
-                <Text style={[styles.actionTextBtnLabel, styles.actionDelete]}>
-                  Delete
+                <Text style={styles.actionTextBtnLabel}>
+                  {copiedId === actionMessage.id ? "Copied" : "Copy"}
                 </Text>
               </Pressable>
-            ) : null}
+              {actionMessage.sender_id === selfId ? (
+                <Pressable
+                  onPress={() => confirmDelete(actionMessage)}
+                  style={styles.actionTextBtn}
+                  accessibilityRole="button"
+                >
+                  <Text style={[styles.actionTextBtnLabel, styles.actionDelete]}>
+                    Delete
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
           </View>
-        ) : null}
-      </View>
+        </View>
+      ) : null}
     </ChatView>
   );
 }
@@ -872,25 +959,55 @@ const useStyles = makeStyles((palette) =>
     reactionPillOwn: { borderColor: palette.crimson, backgroundColor: "rgba(220, 38, 38, 0.08)" },
     reactionEmoji: { fontSize: 13 },
     reactionCount: { fontSize: 11, fontWeight: "700", color: palette.inkSoft },
+    // The menu layer rides the last child of the chat view: full-screen,
+    // above the list, header and composer by sibling order plus zIndex —
+    // it can never render behind a message row.
+    menuOverlay: {
+      ...StyleSheet.absoluteFill,
+      zIndex: 1000,
+      elevation: 12,
+    },
+    backdrop: {
+      ...StyleSheet.absoluteFill,
+      backgroundColor: "transparent",
+    },
     actionsCard: {
       position: "absolute",
-      bottom: 128,
-      alignSelf: "center",
+      width: MENU_W,
       backgroundColor: palette.card,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: palette.line,
-      borderRadius: 12,
-      padding: 6,
+      borderRadius: 14,
+      paddingHorizontal: 6,
+      paddingVertical: 4,
+      shadowColor: "#000",
+      shadowOpacity: 0.18,
+      shadowRadius: 14,
+      shadowOffset: { width: 0, height: 6 },
+      elevation: 12,
+    },
+    menuReactions: {
+      flexDirection: "row",
+      justifyContent: "center",
+      gap: 2,
+      paddingVertical: 4,
+    },
+    menuActions: {
       flexDirection: "row",
       alignItems: "center",
-      gap: 2,
+      justifyContent: "space-between",
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: palette.line,
+      marginTop: 2,
+      paddingHorizontal: 4,
     },
+    menuActionsSingle: { justifyContent: "center" },
     actionEmojiBtn: { width: 34, height: 34, alignItems: "center", justifyContent: "center" },
     actionTextBtn: {
-      paddingHorizontal: 8,
-      paddingVertical: 8,
+      paddingHorizontal: 14,
+      paddingVertical: 9,
     },
-    actionTextBtnLabel: { fontSize: 12, fontWeight: "600", color: palette.ink },
+    actionTextBtnLabel: { fontSize: 13, fontWeight: "600", color: palette.ink },
     actionDelete: { color: palette.crimson },
     olderFooter: { paddingVertical: 10, alignItems: "center" },
     startNote: { paddingVertical: 8, alignItems: "center" },
@@ -942,13 +1059,5 @@ const useStyles = makeStyles((palette) =>
       justifyContent: "center",
     },
     sendBtnOff: { opacity: 0.4 },
-    backdrop: {
-      position: "absolute",
-      top: 0,
-      right: 0,
-      bottom: 0,
-      left: 0,
-      backgroundColor: "transparent",
-    },
   }),
 );

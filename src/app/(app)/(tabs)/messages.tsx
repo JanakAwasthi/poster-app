@@ -32,8 +32,9 @@ import { supabase } from "@app/lib/supabase/client";
  * Realtime INSERTs/UPDATEs/DELETEs on `messages` (RLS only emits rows we
  * may read) refetch the inbox — the conversation tables are not published
  * (D9), so the list reconciles from the messages stream, never from
- * conversation events. Unread badges are per row; mark-read happens inside
- * the thread.
+ * conversation events. Unread badges are per row; mark-read fires at tap
+ * time here and again inside the thread. Tapping a row's avatar opens that
+ * member's profile instead of the thread.
  *
  * Presentation mirrors the web's `conversation-list.tsx`: rows flush inside
  * one hairline-framed sheet on the wall, square initial avatars, an amber
@@ -132,6 +133,11 @@ export default function MessagesScreen() {
     setRows((current) =>
       current.map((item) => (item.id === row.id ? { ...item, unread: 0 } : item)),
     );
+    // Belt-and-braces: zero the server-side counter at tap time, not only
+    // inside the thread — closes the window where the badge lingers if the
+    // thread screen's own call races or the push is interrupted. Supabase
+    // builders resolve with `{ error }`, never reject, so fire-and-forget.
+    void supabase.rpc("mark_conversation_read", { p_conversation: row.id });
     router.push({ pathname: "/messages/[id]", params: { id: row.id } });
   }
 
@@ -258,9 +264,20 @@ export default function MessagesScreen() {
               }
               accessibilityHint="Long-press to delete this conversation"
             >
-              <View style={styles.avatar}>
+              <Pressable
+                onPress={() =>
+                  router.push({
+                    pathname: "/profile/[id]",
+                    params: { id: item.otherUserId },
+                  })
+                }
+                hitSlop={6}
+                style={styles.avatar}
+                accessibilityRole="button"
+                accessibilityLabel={`View ${item.name}'s profile`}
+              >
                 <Text style={styles.avatarInitial}>{item.initial}</Text>
-              </View>
+              </Pressable>
               <View style={styles.rowBody}>
                 <View style={styles.nameRow}>
                   <Text

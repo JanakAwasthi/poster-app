@@ -55,7 +55,9 @@ export function FeedList({
   onRetryFix,
   onScroll,
 }: {
-  tab: FeedTab;
+  /** `null` is the Home default wall: Latest under the shuffled,
+   * follows-first presentation (no filter pill active). */
+  tab: FeedTab | null;
   fix: DeviceFix | null;
   geo: "denied" | "blocked" | "unavailable" | "ok" | null;
   locating: boolean;
@@ -79,12 +81,15 @@ export function FeedList({
     async (mode: Mode) => {
       const requestId = ++requestRef.current;
       try {
-        const page = await loadFeedPage({
-          tab,
-          cursor: mode === "more" ? cursorRef.current : null,
-          lat: fix?.ok === true ? fix.lat : undefined,
-          lng: fix?.ok === true ? fix.lng : undefined,
-        });
+        const page = await loadFeedPage(
+          {
+            tab: tab ?? "latest",
+            cursor: mode === "more" ? cursorRef.current : null,
+            lat: fix?.ok === true ? fix.lat : undefined,
+            lng: fix?.ok === true ? fix.lng : undefined,
+          },
+          tab === null ? { shuffle: true, followsFirst: true } : undefined,
+        );
         if (requestId !== requestRef.current) return;
         cursorRef.current = page.nextCursor;
         setHasMore(page.nextCursor !== null);

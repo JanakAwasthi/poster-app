@@ -4,7 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -21,11 +23,12 @@ import { supabase } from "@app/lib/supabase/client";
 import { makeStyles } from "@app/lib/theme-context";
 
 /**
- * Own profile (spec §64) — the Profile tab. Header card + account rows
- * (Edit profile → /profile/edit, Notifications, Saved → /saved, Liked → /liked,
- * Settings → /settings, Poster Mode → /applications, Creator Studio → /studio,
- * Sign out) over
- * this creator's wall, which RLS lets the owner see with drafts included.
+ * Own profile (spec §64) — the Profile tab. Header card (Your Notices +
+ * Edit profile side by side) + account rows (Notifications, Saved → /saved,
+ * Liked → /liked, Settings → /settings, Poster Mode → /applications,
+ * Creator Studio → /studio, Sign out). The wall itself moved behind the
+ * "Your Notices" button: a full-screen Modal hosts `CreatorFeed`, which
+ * re-mounts (and so re-fetches) on every open.
  */
 type Status = "loading" | "ready" | "error";
 
@@ -35,7 +38,8 @@ export default function ProfileScreen() {
   const [data, setData] = useState<ProfileResult | null>(null);
   const [status, setStatus] = useState<Status>("loading");
   const [error, setError] = useState<string | null>(null);
-  const { styles } = useStyles();
+  const [noticesOpen, setNoticesOpen] = useState(false);
+  const { palette, styles } = useStyles();
 
   const run = useCallback(async () => {
     if (!userId) return;
@@ -97,67 +101,100 @@ export default function ProfileScreen() {
           <Text style={styles.stateText}>Profile not found.</Text>
         </View>
       ) : (
-        <CreatorFeed
-          creatorId={userId}
-          emptyMessage="You have not posted anything yet — create your first notice."
-          header={
-            <>
-              <ProfileCard
-                profile={data.profile}
-                followerCount={data.followerCount}
-                followingCount={data.followingCount}
-                actions={
-                  <Pressable
-                    style={styles.primaryButton}
-                    onPress={() => router.push("/profile/edit")}
-                  >
-                    <Text style={styles.primaryButtonText}>Edit profile</Text>
-                  </Pressable>
-                }
-              />
-              <View style={styles.rows}>
-                <NavRow
-                  icon="notifications-outline"
-                  label="Notifications"
-                  onPress={() => router.push("/notifications")}
-                />
-                <NavRow
-                  icon="bookmark-outline"
-                  label="Saved"
-                  onPress={() => router.push("/saved")}
-                />
-                <NavRow
-                  icon="heart-outline"
-                  label="Liked"
-                  onPress={() => router.push("/liked")}
-                />
-                <NavRow
-                  icon="settings-outline"
-                  label="Settings"
-                  onPress={() => router.push("/settings")}
-                />
-                <NavRow
-                  icon="megaphone-outline"
-                  label="Poster Mode"
-                  onPress={() => router.push("/applications")}
-                />
-                <NavRow
-                  icon="stats-chart-outline"
-                  label="Creator Studio"
-                  onPress={() => router.push("/studio")}
-                />
-                <NavRow
-                  icon="log-out-outline"
-                  label="Sign out"
-                  destructive
-                  onPress={() => void onSignOut()}
-                />
-              </View>
-              <Text style={styles.sectionTitle}>Your notices</Text>
-            </>
-          }
-        />
+        <ScrollView contentContainerStyle={styles.body}>
+          <ProfileCard
+            profile={data.profile}
+            followerCount={data.followerCount}
+            followingCount={data.followingCount}
+            actions={
+              <>
+                <Pressable
+                  style={styles.secondaryButton}
+                  onPress={() => setNoticesOpen(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Your notices"
+                >
+                  <Text style={styles.secondaryButtonText}>Your Notices</Text>
+                </Pressable>
+                <Pressable
+                  style={styles.primaryButton}
+                  onPress={() => router.push("/profile/edit")}
+                  accessibilityRole="button"
+                  accessibilityLabel="Edit profile"
+                >
+                  <Text style={styles.primaryButtonText}>Edit profile</Text>
+                </Pressable>
+              </>
+            }
+          />
+          <View style={styles.rows}>
+            <NavRow
+              icon="notifications-outline"
+              label="Notifications"
+              onPress={() => router.push("/notifications")}
+            />
+            <NavRow
+              icon="bookmark-outline"
+              label="Saved"
+              onPress={() => router.push("/saved")}
+            />
+            <NavRow
+              icon="heart-outline"
+              label="Liked"
+              onPress={() => router.push("/liked")}
+            />
+            <NavRow
+              icon="settings-outline"
+              label="Settings"
+              onPress={() => router.push("/settings")}
+            />
+            <NavRow
+              icon="megaphone-outline"
+              label="Poster Mode"
+              onPress={() => router.push("/applications")}
+            />
+            <NavRow
+              icon="stats-chart-outline"
+              label="Creator Studio"
+              onPress={() => router.push("/studio")}
+            />
+            <NavRow
+              icon="log-out-outline"
+              label="Sign out"
+              destructive
+              onPress={() => void onSignOut()}
+            />
+          </View>
+        </ScrollView>
       )}
+
+      {/* The wall behind a button: children mount on open, so every visit
+          re-fetches (new drafts included). */}
+      <Modal
+        visible={noticesOpen}
+        animationType="slide"
+        onRequestClose={() => setNoticesOpen(false)}
+      >
+        <SafeAreaView style={styles.safe} edges={["top"]}>
+          <View style={styles.header}>
+            <View style={styles.topRow}>
+              <Pressable
+                onPress={() => setNoticesOpen(false)}
+                style={styles.closeBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Close your notices"
+              >
+                <Ionicons name="close" size={22} color={palette.inkSoft} />
+              </Pressable>
+              <Text style={styles.wordmark}>Your notices</Text>
+            </View>
+          </View>
+          <CreatorFeed
+            creatorId={userId}
+            emptyMessage="You have not posted anything yet — create your first notice."
+          />
+        </SafeAreaView>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -205,6 +242,15 @@ const useStyles = makeStyles(
         borderBottomColor: palette.line,
       },
       wordmark: { fontSize: 24, fontWeight: "800", color: palette.ink },
+      topRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+      closeBtn: {
+        width: 34,
+        height: 34,
+        alignItems: "center",
+        justifyContent: "center",
+        marginLeft: -8,
+      },
+      body: { paddingBottom: 24 },
       stateBox: { alignItems: "center", padding: 32, gap: 12 },
       stateText: { fontSize: 15, color: palette.stone, textAlign: "center" },
       retry: {
@@ -222,6 +268,16 @@ const useStyles = makeStyles(
         alignItems: "center",
       },
       primaryButtonText: { color: "#ffffff", fontSize: 14, fontWeight: "700" },
+      secondaryButton: {
+        flex: 1,
+        backgroundColor: palette.wall,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: palette.line,
+        borderRadius: 10,
+        paddingVertical: 11,
+        alignItems: "center",
+      },
+      secondaryButtonText: { color: palette.ink, fontSize: 14, fontWeight: "700" },
       rows: {
         backgroundColor: palette.card,
         marginHorizontal: 16,
@@ -243,14 +299,5 @@ const useStyles = makeStyles(
       rowLabel: { flex: 1, fontSize: 15, fontWeight: "600", color: palette.ink },
       destructiveLabel: { color: palette.crimson },
       chevron: { color: palette.stone },
-      sectionTitle: {
-        marginTop: 18,
-        marginHorizontal: 16,
-        fontSize: 13,
-        fontWeight: "700",
-        letterSpacing: 0.8,
-        textTransform: "uppercase",
-        color: palette.stone,
-      },
     }),
 );
