@@ -30,11 +30,18 @@ Build history (all at https://expo.dev/accounts/janak11/projects/poster-mobile):
               APK: https://expo.dev/artifacts/eas/RXx1HHhpSiTGi_gXQFbB-Z3x0vtzz3pRg8CuO3T9IIk.apk
     v1.0.3  - build 905fa22f-75fc-4722-9147-845f9d665623
               APK: https://expo.dev/artifacts/eas/9k3myCiPGhHRmVuERyeXKp2lEqF7eE_DMorracLF3x8.apk
-    v1.0.4  - current build (see MOBILE_STATUS.md for its artifact link)
+    v1.0.4  - dev-client build bfed1e5f-513e-4603-ac29-f450e671d681
+              APK: https://expo.dev/artifacts/eas/J0b992vqHqFFJPNiXTUz1pCsyOsHSKM22RbG3KWZOO4.apk
+    v1.0.4  - STANDALONE preview build 61ca355e-c4d6-40e4-b952-83ea18e8933a
+              (use this one - boots straight into the app, no Metro/laptop)
+              APK: https://expo.dev/artifacts/eas/tq316SK_BawyTDHgtjjGFcTHGIFm9qhkczqVxSdRL0M.apk
 
 Start a new build any time:
 
     cd poster-mobile
+    # Standalone APK for testers / daily use (JS bundled in):
+    npx eas-cli build --profile preview --platform android --non-interactive
+    # Dev-client APK (for npx expo start development):
     npx eas-cli build --profile development --platform android --non-interactive
 
 Check a build's status / artifact URL:
@@ -67,10 +74,10 @@ Pick ONE of these:
   3. If Play Protect shows "Blocked by Play Protect": tap Details ->
      Install anyway. (The APK is signed with your own/EAS keystore, so
      Google does not recognise it - this is expected for sideloaded apps.)
-  4. First launch: the app is a "development client". If it opens straight
-     into Poster you are fine. If it shows a grey Expo dev-client screen,
-     that is only when a Metro dev server is expected - for normal use the
-     packaged JS loads automatically.
+   4. First launch: a PREVIEW build opens straight into Poster - you are
+      fine. Only a DEVELOPMENT build shows a grey Expo dev-launcher screen
+      ("Start a local development server") - that screen just means the
+      APK needs Metro (npx expo start) and is NOT the build to hand out.
   5. Upgrading: installing a NEWER version over an old one keeps all data
      (same package name). No need to uninstall first.
 
@@ -146,13 +153,16 @@ Works for logcat, installing APKs, and any adb-driven workflow.
 
 2.4 Rebuild checklist (before every build)
 -------------------------------------------
+  [ ] (after any web/shared code change) npm run sync-shared
   [ ] npx tsc --noEmit        (clean)
   [ ] npx expo lint           (clean)
   [ ] npx jest --silent       (all green - 154 tests)
   [ ] bump "version" in app.json (1.0.x) so the APK is distinguishable
-  [ ] npx eas-cli build --profile development --platform android --non-interactive
+  [ ] npx eas-cli build --profile preview --platform android --non-interactive
+      (use --profile development only when you want a Metro dev client)
   [ ] npx eas-cli build:view <id>  -> copy APK URL into MOBILE_STATUS.md
   [ ] update MOBILE_STATUS.md (what shipped + device test script)
+  [ ] commit + push poster-mobile (EAS archives what is in the git repo)
 
 ================================================================================
 PART 3 - FUTURE GOOGLE PLAY STORE UPLOAD
@@ -258,6 +268,8 @@ PART 4 - EVERYDAY COMMANDS & TROUBLESHOOTING
 ================================================================================
 
 Quality gates (run from poster-mobile/):
+    npm run sync-shared     # re-mirror shared code from ../poster/src
+                            # (EAS cannot see the sibling web checkout!)
     npx tsc --noEmit          # types
     npx expo lint             # lint (silent = clean)
     npx jest --silent         # unit tests (154 expected)
