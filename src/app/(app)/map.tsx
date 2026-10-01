@@ -1,3 +1,4 @@
+import Constants from "expo-constants";
 import { GoogleMaps } from "expo-maps";
 import { router } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -33,6 +34,14 @@ import { makeStyles } from "@app/lib/theme-context";
 const SEARCH_DEBOUNCE_MS = 350;
 /** Map rests on the capital until a fix arrives. */
 const DEFAULT_CENTER = { latitude: 27.7172, longitude: 85.324 };
+
+const mapsApiKey =
+  (
+    Constants.expoConfig?.android as
+      | { config?: { googleMaps?: { apiKey?: string } } }
+      | undefined
+  )?.config?.googleMaps?.apiKey?.trim() ?? "";
+const mapsEnabled = mapsApiKey.length > 0;
 
 /**
  * Nearby rows are full poster rows (the RPC returns `PostersRow[]`), so
@@ -182,6 +191,7 @@ export default function MapScreen() {
 
   // First load, and every filter change.
   useEffect(() => {
+    if (!mapsEnabled) return;
     void load();
   }, [load]);
 
@@ -240,6 +250,33 @@ export default function MapScreen() {
           : status === "error"
             ? "Could not load nearby posters."
             : null;
+
+  if (!mapsEnabled) {
+    return (
+      <SafeAreaView style={styles.safe} edges={["top"]}>
+        <View style={styles.disabledWrap}>
+          <Text style={styles.previewTitle}>Map is unavailable</Text>
+          <Text style={styles.disabledBody}>
+            Google Maps is not configured for this build yet. Nearby posters
+            are still available from the home feed.
+          </Text>
+          <Pressable
+            onPress={() => {
+              if (router.canGoBack()) {
+                router.back();
+              } else {
+                router.replace("/");
+              }
+            }}
+            style={styles.previewBtn}
+            accessibilityRole="button"
+          >
+            <Text style={styles.previewBtnText}>Go back</Text>
+          </Pressable>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
@@ -361,6 +398,19 @@ const useStyles = makeStyles((palette) =>
     safe: { flex: 1, backgroundColor: palette.wall },
     stage: { flex: 1 },
     map: { flex: 1 },
+    disabledWrap: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "center",
+      padding: 24,
+      gap: 10,
+    },
+    disabledBody: {
+      fontSize: 14,
+      color: palette.stone,
+      textAlign: "center",
+      maxWidth: 320,
+    },
     overlayTop: {
       position: "absolute",
       top: 12,
