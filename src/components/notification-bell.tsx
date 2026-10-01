@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { useAuth } from "@app/lib/auth-context";
+import { freshChannel } from "@app/lib/supabase/channels";
 import { supabase } from "@app/lib/supabase/client";
 import { makeStyles } from "@app/lib/theme-context";
 
@@ -47,8 +48,7 @@ export function NotificationBell() {
 
   useEffect(() => {
     if (!user) return;
-    const channel = supabase
-      .channel(`notifications:bell:${user.id}`)
+    const channel = freshChannel(`notifications:bell:${user.id}`)
       .on(
         "postgres_changes",
         {

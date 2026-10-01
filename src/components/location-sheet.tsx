@@ -23,7 +23,9 @@ import { makeStyles } from "@app/lib/theme-context";
  * "City" is the viewer's `profiles.city` — the exact field the web settings
  * form and onboarding edit, and the one `For You` ranks by; this sheet is
  * mobile parity for editing it, never a new feed rule. The second row hands
- * off to the wall's Nearby tab (device fix on demand, §32).
+ * off to a one-shot device fix (permission on demand, §32); the host
+ * then runs its search near that fix (Explore filters its results in
+ * place).
  *
  * The draft lives in component state; hosts remount the sheet per open
  * (a `key` that flips with visibility) so each open starts from `initialCity`
@@ -119,7 +121,7 @@ export function LocationSheet({
               <Ionicons name="navigate" size={17} color={styles.locateIcon.color} />
               <View style={styles.locateText}>
                 <Text style={styles.locateTitle}>Use my location</Text>
-                <Text style={styles.locateSub}>Switches the wall to Nearby</Text>
+                <Text style={styles.locateSub}>Search posts around me</Text>
               </View>
               <Ionicons name="chevron-forward" size={16} color={styles.chevron.color} />
             </Pressable>

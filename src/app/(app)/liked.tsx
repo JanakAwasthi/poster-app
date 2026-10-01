@@ -16,7 +16,7 @@ export default function LikedScreen() {
     <SafeAreaView style={styles.safe} edges={["top"]}>
       <View style={styles.header}>
         <Pressable
-          onPress={() => (router.canGoBack() ? router.back() : router.replace("/(app)"))}
+          onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))}
           hitSlop={12}
           accessibilityRole="button"
           accessibilityLabel="Back"

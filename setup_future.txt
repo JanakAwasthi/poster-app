@@ -1,0 +1,288 @@
+================================================================================
+              POSTER MOBILE - SETUP, TESTING & FUTURE RELEASE GUIDE
+================================================================================
+App: Poster (com.janakawasthi.poster)  |  Repo: poster-mobile  |  v1.0.4
+Date: 1 October 2026
+
+This guide covers, in order:
+  PART 1 - Sharing the APK for testing
+  PART 2 - Wireless development (no USB cable)
+  PART 3 - Future Google Play Store upload
+  PART 4 - Everyday commands & troubleshooting
+
+================================================================================
+PART 1 - SHARING THE APK FOR TESTING
+================================================================================
+
+1.1 Where the APK comes from
+---------------------------
+Every release is built in the cloud by EAS Build (no local Android SDK
+needed). After a build finishes you get a permanent artifact URL:
+
+    https://expo.dev/artifacts/eas/<BUILD_ID>.apk
+
+Build history (all at https://expo.dev/accounts/janak11/projects/poster-mobile):
+
+    v1.0.0  - initial feature-complete build
+    v1.0.1  - build 6215ad2a-f90d-4b4d-9b81-e058db17d9dd
+              APK: https://expo.dev/artifacts/eas/0-YlnyTAjbLXg0mIgTz9a1q8ZTFe9h8lDJd1ntvuGRU.apk
+    v1.0.2  - build dd6a3c0e-ca5f-4c6c-bce6-3285661f5c98
+              APK: https://expo.dev/artifacts/eas/RXx1HHhpSiTGi_gXQFbB-Z3x0vtzz3pRg8CuO3T9IIk.apk
+    v1.0.3  - build 905fa22f-75fc-4722-9147-845f9d665623
+              APK: https://expo.dev/artifacts/eas/9k3myCiPGhHRmVuERyeXKp2lEqF7eE_DMorracLF3x8.apk
+    v1.0.4  - current build (see MOBILE_STATUS.md for its artifact link)
+
+Start a new build any time:
+
+    cd poster-mobile
+    npx eas-cli build --profile development --platform android --non-interactive
+
+Check a build's status / artifact URL:
+
+    npx eas-cli build:view <BUILD_ID>
+
+1.2 Sending the APK to a tester
+-------------------------------
+Pick ONE of these:
+
+  a) Direct link (easiest): send the https://expo.dev/artifacts/eas/....apk
+     URL. The tester opens it in Chrome on the phone and downloads the file.
+     (Log in to Expo is NOT required - artifact URLs are public read.)
+
+  b) File transfer: download the .apk on your PC, then send it via
+     Google Drive / WhatsApp / Email / USB / Nearby Share.
+     Rename it clearly, e.g. Poster-1.0.4.apk.
+
+  c) Local network: both devices on the same Wi-Fi - use Windows
+     "Nearby sharing" or drag the file into an open browser tab served by
+     python -m http.server 8000 and open http://PC_IP:8000/Poster-1.0.4.apk
+     on the phone.
+
+1.3 Installing on an Android phone (tester steps)
+-------------------------------------------------
+  1. On the phone: Settings -> Apps -> Special access -> Install unknown
+     apps -> choose the browser/file manager you will use -> allow from
+     this source. (One-time permission.)
+  2. Open the APK link/file -> Download -> Open -> Install.
+  3. If Play Protect shows "Blocked by Play Protect": tap Details ->
+     Install anyway. (The APK is signed with your own/EAS keystore, so
+     Google does not recognise it - this is expected for sideloaded apps.)
+  4. First launch: the app is a "development client". If it opens straight
+     into Poster you are fine. If it shows a grey Expo dev-client screen,
+     that is only when a Metro dev server is expected - for normal use the
+     packaged JS loads automatically.
+  5. Upgrading: installing a NEWER version over an old one keeps all data
+     (same package name). No need to uninstall first.
+
+1.4 What testers need
+---------------------
+  - Android 8.0+ phone (arm64 - all modern phones)
+  - An account on the Poster platform (sign up in-app, or reuse web login)
+  - Internet (Supabase backend)
+  - For Nearby/Explore location: permission to use device location
+    (foreground only - the app never asks in the background)
+
+1.5 Feedback channel
+--------------------
+Ask testers to note: phone model + Android version, what they tapped, what
+they expected, what happened (screenshot helps), and whether they were
+online. Reproduce locally with the same steps before fixing.
+
+================================================================================
+PART 2 - WIRELESS DEVELOPMENT (NO USB CABLE)
+================================================================================
+
+2.1 Option A - Over-the-air JS development (recommended, zero config)
+---------------------------------------------------------------------
+Use this for iterating on screens/JS. Native module changes still need a
+full EAS build (see 2.3).
+
+  On the PC:
+      cd poster-mobile
+      npx expo start
+
+  On the phone (same Wi-Fi as the PC):
+      - The dev-client build scans for the dev server automatically when
+        both are on the same LAN. Shake the phone (or press the dev
+        menu key) -> "Dev settings" -> set the server URL manually if it
+        does not auto-connect:  exp://<PC_LAN_IP>:8081
+      - Find your PC IP: ipconfig -> IPv4 Address (e.g. 192.168.1.20)
+
+  If the same Wi-Fi fails (AP isolation / VPN):
+      npx expo start --tunnel      # works across networks via a tunnel
+
+2.2 Option B - ADB over Wi-Fi (true wireless debugging)
+-------------------------------------------------------
+Works for logcat, installing APKs, and any adb-driven workflow.
+
+  1. Phone: Settings -> About phone -> tap "Build number" 7 times ->
+     Developer options appear.
+  2. Settings -> System -> Developer options -> enable:
+       - USB debugging
+       - Wireless debugging (Android 11+)
+  3. Wireless debugging -> Pair device with pairing code ->
+     note IP:port and 6-digit code.
+  4. PC (with platform-tools installed):
+       adb pair <ip>:<pairing_port> <code>
+       adb connect <ip>:<connect_port>
+  5. Verify: adb devices   -> shows the phone as "device".
+  6. Same-network fallback (older Android): enable USB debugging, plug in
+     once, then:  adb tcpip 5555  -> unplug ->  adb connect <phone_ip>:5555
+
+  Install a fresh APK wirelessly:
+       adb install -r Poster-1.0.4.apk
+  Watch app logs:
+       adb logcat | findstr /i "expo react-native"
+
+2.3 When you MUST do a full rebuild (cannot be done over the air)
+-----------------------------------------------------------------
+  - New native module added (e.g. expo-intent-launcher in batch #5)
+  - app.json native changes (icon, splash, permissions, plugins, version)
+  - Google services / Maps key files added
+  - React Native or Expo SDK upgrade
+
+  Command:  npx eas-cli build --profile development --platform android --non-interactive
+  Time:     ~16 minutes cloud build.
+
+2.4 Rebuild checklist (before every build)
+-------------------------------------------
+  [ ] npx tsc --noEmit        (clean)
+  [ ] npx expo lint           (clean)
+  [ ] npx jest --silent       (all green - 154 tests)
+  [ ] bump "version" in app.json (1.0.x) so the APK is distinguishable
+  [ ] npx eas-cli build --profile development --platform android --non-interactive
+  [ ] npx eas-cli build:view <id>  -> copy APK URL into MOBILE_STATUS.md
+  [ ] update MOBILE_STATUS.md (what shipped + device test script)
+
+================================================================================
+PART 3 - FUTURE GOOGLE PLAY STORE UPLOAD
+================================================================================
+
+Prerequisites (one-time, ~US $25 lifetime):
+  1. Create a Google Play developer account:
+       https://play.google.com/console/signup
+     - Pay the $25 registration fee.
+     - Complete identity verification (can take a few days).
+  2. A website URL with a privacy policy (required even for a simple app) -
+     host it on the web repo or GitHub Pages.
+  3. App assets:
+       - Feature graphic 1024x500
+       - App icon 512x512 (have: assets/icon.png, upscale if needed)
+       - At least 2 phone screenshots (1080x1920)
+       - Short description (max 80 chars) + full description (max 4000)
+
+Step-by-step release:
+
+  A. Switch the build to a release profile
+     ---------------------------------------
+     In eas.json ensure a "preview" or "production" profile exists:
+
+       "profiles": {
+         "development": { "android": { "buildType": "apk" } },
+         "preview":     { "android": { "buildType": "apk" } },
+         "production":  { "android": { "buildType": "app-bundle" } }
+       }
+
+     Google Play REQUIRES an .aab (App Bundle), not an APK.
+
+  B. Configure app.json for release
+     -------------------------------
+     - "version" bumped (e.g. 1.1.0 for first store release)
+     - android.versionCode: with appVersionSource "remote", EAS manages it;
+       confirm with: npx eas build:version:set / check eas.json
+     - Fill googleMaps.apiKey (AR-5) before shipping the Maps screen, or
+       remove the Maps tab entry until then.
+     - Set realistic name/slug; splash + icon final.
+
+  C. Pre-flight QA on device
+     -----------------------
+     - Run through the full MOBILE_STATUS.md test scripts on a real phone.
+     - Fix or remove anything requiring dev-only affordances.
+     - Test on a cold install (no previous data).
+
+  D. Build the AAB
+     ----------------
+       npx eas-cli build --profile production --platform android --non-interactive
+
+  E. Create the app in Play Console
+     -------------------------------
+     1. console -> Create app -> name, language, Free/Paid, App (not game).
+     2. Set up your development account (identity + payout).
+     3. Complete "App content" section by section:
+          - Privacy policy URL (required)
+          - App content declarations: data safety form (the app collects
+            email, location (foreground), photos, device tokens - declare
+            them), ads (none), content rating questionnaire, target
+            audience (13+ typical), news app declaration (not applicable),
+          - Store listing: descriptions, screenshots, feature graphic.
+     4. API declarations: enable "Location - approximate/precise (foreground)"
+        and "Photos/media" in API access if prompted.
+
+  F. Internal testing first (strongly recommended)
+     ----------------------------------------------
+     1. Testing -> Internal testing -> create a release.
+     2. Upload the .aab from step D (or let EAS upload with
+        --auto-submit after you configure submit credentials):
+            npx eas-cli build --profile production --platform android --non-interactive --auto-submit
+        (first time: npx eas-cli credentials -> Google Play -> set up
+         service account with Play Console API access)
+     3. Add 1-100 testers by email -> they install via the Play listing link.
+     4. Run the full test matrix again through Play's delivery.
+
+  G. Closed testing -> Production
+     -----------------------------
+     1. After stable internal runs, promote to Closed testing (add
+        external testers; Play requires 12 testers opted-in for 14 days
+        for new personal accounts before Production - verify current
+        policy at https://support.google.com/googleplay/android-developer).
+     2. Then Production -> Create release -> review page -> Roll out.
+
+  H. After launch
+     -------------
+     - Monitor Android Vitals (crashes/ANRs) in Play Console.
+     - Each update: bump version, build production AAB, upload new release
+       to the same track, roll out. Staged rollout (10% -> 50% -> 100%)
+       is recommended.
+     - Keep MOBILE_STATUS.md in sync with store versions.
+
+  Common rejection reasons to pre-empt:
+     - Missing/invalid privacy policy or data-safety form
+     - App crashes on launch (test cold start on a clean device)
+     - Store screenshots not matching the app
+     - Requesting permissions without in-app context (we ask location only
+       on tap - keep it that way)
+     - Broken deep links / dead URLs in the listing
+
+================================================================================
+PART 4 - EVERYDAY COMMANDS & TROUBLESHOOTING
+================================================================================
+
+Quality gates (run from poster-mobile/):
+    npx tsc --noEmit          # types
+    npx expo lint             # lint (silent = clean)
+    npx jest --silent         # unit tests (154 expected)
+
+Dev server:      npx expo start
+Clear cache:     npx expo start -c
+                 npx expo start --clear
+Doctor:          npx expo-doctor
+Introspect:      npx expo config --type introspect   # config plugins/manifest
+EAS cache stuck: delete C:\Users\janak\AppData\Local\npm-cache\_npx\e25a38a8cc65d08e
+                 then retry the eas command
+Test install:    adb install -r <file>.apk
+
+If Play/Drive download fails on phone: disable "Data Saver" for the
+browser, or download on PC and transfer.
+
+If the app shows "Network request failed": confirm phone has internet,
+Supabase project is awake (free tier pauses after inactivity - visit the
+project dashboard once), and the device clock is correct (TLS fails on
+wrong clocks).
+
+If Google sign-in fails: check SHA-1 of the EAS keystore is registered in
+Google Cloud / Supabase Google provider (ask whoever owns the OAuth
+project - see AR backlog).
+
+================================================================================
+END OF GUIDE
+================================================================================

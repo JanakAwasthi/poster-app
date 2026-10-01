@@ -12,6 +12,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { compactCount, relativeTime } from "@/lib/format";
+import { plainError } from "@app/lib/errors";
 import {
   loadStudioPosters,
   loadStudioStats,
@@ -77,7 +78,7 @@ export default function StudioScreen() {
       if (postsResult.ok) setPosts(postsResult.posts);
       setStatus("ready");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not load your studio.");
+        setError(plainError(cause, "Could not load your studio."));
       setStatus("error");
     }
   }, []);

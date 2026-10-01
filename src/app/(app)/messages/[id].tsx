@@ -1,3 +1,5 @@
+import type { RealtimeChannel } from "@supabase/supabase-js";
+
 import { router, useLocalSearchParams } from "expo-router";
 import * as Clipboard from "expo-clipboard";
 import { Ionicons } from "@expo/vector-icons";
@@ -29,6 +31,11 @@ import {
   type ThreadPayload,
 } from "@app/lib/messages-client";
 import { makeStyles } from "@app/lib/theme-context";
+import {
+  forgetChannel,
+  freshChannel,
+  sharedChannel,
+} from "@app/lib/supabase/channels";
 import { supabase } from "@app/lib/supabase/client";
 import {
   applyReactionGroup,
@@ -154,12 +161,11 @@ export default function ConversationThreadScreen() {
   useEffect(() => {
     if (!conversationId) return;
     let joined = false;
-    const channel = supabase
-      .channel(`chat:${conversationId}`, {
-        // Hold SUBSCRIBED until the server confirms replication: the
-        // catch-up below then covers every row up to that instant.
-        config: { postgres_changes_options: { wait: true } },
-      })
+    const channel = freshChannel(`chat:${conversationId}`, {
+      // Hold SUBSCRIBED until the server confirms replication: the
+      // catch-up below then covers every row up to that instant.
+      config: { postgres_changes_options: { wait: true } },
+    })
       .on(
         "postgres_changes",
         {
@@ -259,26 +265,42 @@ export default function ConversationThreadScreen() {
   useEffect(() => {
     if (!conversationId || !selfId) return;
     type PresenceMeta = { user_id: string; online_at: number; typing: boolean };
-    const channel = supabase
-      .channel(`chat:${conversationId}:typing`, {
+    let cancelled = false;
+    let channel: RealtimeChannel | null = null;
+
+    // The topic must stay deterministic — both peers join the same room — so
+    // unlike the postgres channels this one waits out any previous
+    // subscription's in-flight leave before binding (see sharedChannel).
+    void (async () => {
+      const resolved = await sharedChannel(`chat:${conversationId}:typing`, {
         config: { presence: { enabled: true } },
-      })
-      .on("presence", { event: "sync" }, () => {
-        const metas = Object.values(channel.presenceState<PresenceMeta>()).flat();
-        const peerMetas = metas.filter((meta) => meta.user_id === peerId);
-        setPeerOnline(peerMetas.length > 0);
-        setPeerTyping(peerMetas.some((meta) => meta.typing === true));
-      })
-      .subscribe((subscribed) => {
-        if (subscribed !== "SUBSCRIBED") return;
-        void channel
-          .track({ user_id: selfId, online_at: Date.now(), typing: false })
-          // Track is best-effort: presence failing must never break the chat.
-          .catch(() => undefined);
       });
+      if (cancelled) {
+        forgetChannel(resolved);
+        return;
+      }
+      channel = resolved
+        .on("presence", { event: "sync" }, () => {
+          const metas = Object.values(
+            resolved.presenceState<PresenceMeta>(),
+          ).flat();
+          const peerMetas = metas.filter((meta) => meta.user_id === peerId);
+          setPeerOnline(peerMetas.length > 0);
+          setPeerTyping(peerMetas.some((meta) => meta.typing === true));
+        })
+        .subscribe((subscribed) => {
+          if (subscribed !== "SUBSCRIBED") return;
+          void resolved
+            .track({ user_id: selfId, online_at: Date.now(), typing: false })
+            // Track is best-effort: presence failing must never break the chat.
+            .catch(() => undefined);
+        });
+    })();
 
     let trackedAt = 0;
     setTyping.current = (typing: boolean) => {
+      const active = channel;
+      if (!active) return;
       const now = Date.now();
       if (typingIdle.current) {
         clearTimeout(typingIdle.current);
@@ -287,31 +309,32 @@ export default function ConversationThreadScreen() {
       if (typing) {
         if (now - trackedAt < TYPING_TRACK_MS) return;
         trackedAt = now;
-        void channel
+        void active
           .track({ user_id: selfId, online_at: now, typing: true })
           .catch(() => undefined);
         typingIdle.current = setTimeout(() => {
           typingIdle.current = null;
           trackedAt = 0;
-          void channel
+          void active
             .track({ user_id: selfId, online_at: Date.now(), typing: false })
             .catch(() => undefined);
         }, TYPING_IDLE_MS);
         return;
       }
       trackedAt = 0;
-      void channel
+      void active
         .track({ user_id: selfId, online_at: now, typing: false })
         .catch(() => undefined);
     };
 
     return () => {
+      cancelled = true;
       setTyping.current = () => {};
       if (typingIdle.current) {
         clearTimeout(typingIdle.current);
         typingIdle.current = null;
       }
-      void supabase.removeChannel(channel);
+      if (channel) void supabase.removeChannel(channel);
     };
   }, [conversationId, peerId, selfId]);
 

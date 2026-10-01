@@ -14,6 +14,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { CreatorFeed } from "@app/components/creator-feed";
 import { ProfileCard } from "@app/components/profile-card";
 import { useAuth } from "@app/lib/auth-context";
+import { plainError } from "@app/lib/errors";
 import { loadProfile, type ProfileResult } from "@app/lib/profile-client";
 import { removePushToken } from "@app/lib/push";
 import { supabase } from "@app/lib/supabase/client";
@@ -43,7 +44,7 @@ export default function ProfileScreen() {
       setData(result);
       setStatus("ready");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not load your profile.");
+      setError(plainError(cause, "Could not load your profile."));
       setStatus("error");
     }
   }, [userId]);
@@ -60,7 +61,10 @@ export default function ProfileScreen() {
     await removePushToken();
     const { error: signOutError } = await supabase.auth.signOut();
     if (signOutError) {
-      Alert.alert("Sign-out failed", signOutError.message);
+      Alert.alert(
+        "Sign-out failed",
+        plainError(signOutError, "Could not sign out. Try again."),
+      );
     }
     // On success the root guard flips back to the auth screens.
   }

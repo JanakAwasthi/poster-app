@@ -11,6 +11,7 @@ import {
 
 import type { FeedItem } from "@/lib/feed";
 import { PosterCard } from "@app/components/poster-card";
+import { plainError } from "@app/lib/errors";
 import { loadCreatorFeedPage } from "@app/lib/feed-client";
 import { makeStyles } from "@app/lib/theme-context";
 
@@ -65,7 +66,7 @@ export function CreatorFeed({
         setStatus("ready");
       } catch (cause) {
         if (requestId !== requestRef.current) return;
-        setError(cause instanceof Error ? cause.message : "Could not load notices.");
+        setError(plainError(cause, "Could not load notices."));
         setStatus("error");
       } finally {
         // Unconditional: a superseded request still has spinners to release.

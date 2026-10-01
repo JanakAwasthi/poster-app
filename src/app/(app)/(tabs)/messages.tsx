@@ -21,6 +21,7 @@ import {
   loadConversationRows,
 } from "@app/lib/messages-client";
 import { makeStyles } from "@app/lib/theme-context";
+import { freshChannel } from "@app/lib/supabase/channels";
 import { supabase } from "@app/lib/supabase/client";
 
 /**
@@ -81,8 +82,7 @@ export default function MessagesScreen() {
   // Live inbox: any messages event refetches (one cheap query) — the
   // server decides what RLS lets this viewer read.
   useEffect(() => {
-    const channel = supabase
-      .channel("messages:inbox")
+    const channel = freshChannel("messages:inbox")
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, () => {
         void (async () => {
           await run();

@@ -17,6 +17,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { forgotSchema, signInSchema } from "@/lib/validation/auth";
 import { SITE_URL } from "@app/lib/env";
+import { plainError } from "@app/lib/errors";
 import { signInWithGoogle } from "@app/lib/google-signin";
 import { supabase } from "@app/lib/supabase/client";
 import { makeStyles } from "@app/lib/theme-context";
@@ -46,7 +47,10 @@ export default function LoginScreen() {
       });
       setSubmitting(false);
       if (error) {
-        Alert.alert("Reset failed", error.message);
+        Alert.alert(
+          "Reset failed",
+          plainError(error, "Could not send the reset email. Try again shortly."),
+        );
         return;
       }
       setSent(true);
@@ -61,7 +65,10 @@ export default function LoginScreen() {
     const { error } = await supabase.auth.signInWithPassword(parsed.data);
     setSubmitting(false);
     if (error) {
-      Alert.alert("Sign-in failed", error.message);
+      Alert.alert(
+        "Sign-in failed",
+        plainError(error, "Could not sign you in. Try again."),
+      );
     }
     // On success the auth listener flips the root guard, which routes to (app).
   }
@@ -77,10 +84,8 @@ export default function LoginScreen() {
       result.error === "missing_config"
         ? "Google sign-in is not configured on this build yet."
         : "Could not sign in with Google. Try again.";
-    Alert.alert(
-      "Google sign-in failed",
-      result.detail ? `${base}\n\n${result.detail}` : base,
-    );
+    const detail = result.detail ? plainError(result.detail, "") : "";
+    Alert.alert("Google sign-in failed", detail ? `${base}\n\n${detail}` : base);
   }
 
   if (sent) {

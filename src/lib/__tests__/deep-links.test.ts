@@ -27,9 +27,9 @@ describe("app.json scheme", () => {
 const ROUTE_FILES: Record<string, string> = {
   "/poster/[id]": "src/app/poster/[id]/index.tsx",
   "/poster/[id]/comments": "src/app/poster/[id]/comments.tsx",
-  "/messages": "src/app/(app)/messages.tsx",
+  "/messages": "src/app/(app)/(tabs)/messages.tsx",
   "/messages/[id]": "src/app/(app)/messages/[id].tsx",
-  "/profile": "src/app/(app)/profile/index.tsx",
+  "/profile": "src/app/(app)/(tabs)/profile/index.tsx",
   "/profile/[id]": "src/app/(app)/profile/[id].tsx",
   "/applications": "src/app/(app)/applications.tsx",
   "/settings": "src/app/(app)/settings.tsx",

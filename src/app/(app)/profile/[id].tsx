@@ -14,6 +14,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { CreatorFeed } from "@app/components/creator-feed";
 import { ProfileCard } from "@app/components/profile-card";
 import { useAuth } from "@app/lib/auth-context";
+import { plainError } from "@app/lib/errors";
 import { setFollow } from "@app/lib/interactions-client";
 import { conversationStartLabel, openConversation } from "@app/lib/messages-client";
 import { loadProfile, type ProfileResult } from "@app/lib/profile-client";
@@ -51,7 +52,7 @@ export default function ProfileDetailScreen() {
       }
       setStatus("ready");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not load this profile.");
+      setError(plainError(cause, "Could not load this profile."));
       setStatus("error");
     }
   }, [id]);

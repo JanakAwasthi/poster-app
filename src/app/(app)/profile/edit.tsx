@@ -18,6 +18,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useAuth } from "@app/lib/auth-context";
+import { plainError } from "@app/lib/errors";
 import { resolveAvatar } from "@app/lib/image";
 import {
   loadSettings,
@@ -75,7 +76,7 @@ export default function EditProfileScreen() {
       setAvatarSrc(resolveAvatar(defaults.avatarUrl));
       setStatus("ready");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not load your profile.");
+      setError(plainError(cause, "Could not load your profile."));
       setStatus("error");
     }
   }, []);
@@ -130,11 +131,11 @@ export default function EditProfileScreen() {
       if (!savedPath.ok) throw new Error(savedPath.error);
       setAvatarSrc(resolveAvatar(uploaded.path));
     } catch (cause) {
+      const friendly = plainError(cause, "");
       Alert.alert(
         "Could not upload that photo",
-        cause instanceof Error
-          ? uploadErrorMessage(cause.message)
-          : "Try a JPG, PNG or WebP under 2 MB.",
+        friendly ||
+          uploadErrorMessage(cause instanceof Error ? cause.message : ""),
       );
     } finally {
       setAvatarBusy(false);

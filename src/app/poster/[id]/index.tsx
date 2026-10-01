@@ -21,6 +21,7 @@ import type { FeedCategory, FeedCreator } from "@/lib/feed";
 import { compactCount, placeLabel, relativeTime } from "@/lib/format";
 import { imageUrl, resolveAvatar } from "@app/lib/image";
 import { ContactBar } from "@app/components/contact-bar";
+import { ImageGallery } from "@app/components/image-gallery";
 import { ReportModal } from "@app/components/report-modal";
 import {
   logInteraction,
@@ -37,6 +38,7 @@ import {
 import { useAuth } from "@app/lib/auth-context";
 import { SITE_URL } from "@app/lib/env";
 import { makeStyles } from "@app/lib/theme-context";
+import { freshChannel } from "@app/lib/supabase/channels";
 import { supabase } from "@app/lib/supabase/client";
 
 /**
@@ -184,6 +186,7 @@ export default function PosterDetailScreen() {
   const [expired, setExpired] = useState(false);
   const [busy, setBusy] = useState<"like" | "save" | "follow" | null>(null);
   const [reportTarget, setReportTarget] = useState<"poster" | "user" | null>(null);
+  const [galleryIndex, setGalleryIndex] = useState<number | null>(null);
   const [messageBusy, setMessageBusy] = useState(false);
 
   const loadedRef = useRef<string | null>(null);
@@ -301,10 +304,9 @@ export default function PosterDetailScreen() {
   // (the server wins over the optimistic guess).
   useEffect(() => {
     if (!posterId) return;
-    const channel = supabase
-      .channel(`poster:${posterId}:stats`, {
-        config: { postgres_changes_options: { wait: true } },
-      })
+    const channel = freshChannel(`poster:${posterId}:stats`, {
+      config: { postgres_changes_options: { wait: true } },
+    })
       .on(
         "postgres_changes",
         {
@@ -481,7 +483,7 @@ export default function PosterDetailScreen() {
                 return;
               }
               if (router.canGoBack()) router.back();
-              else router.replace("/(app)");
+              else router.replace("/");
             })();
           },
         },
@@ -513,7 +515,7 @@ export default function PosterDetailScreen() {
           <Pressable
             onPress={() => {
               if (router.canGoBack()) router.back();
-              else router.replace("/(app)");
+              else router.replace("/");
             }}
             style={styles.retry}
           >
@@ -539,6 +541,7 @@ export default function PosterDetailScreen() {
     : poster.image_path
       ? [poster.image_path]
       : [];
+  const galleryUris = galleryPaths.map((path) => imageUrl("posters", path));
   const coverAspect =
     poster.image_width && poster.image_height && poster.image_height > 0
       ? Math.min(2, Math.max(0.6, poster.image_width / poster.image_height))
@@ -656,14 +659,19 @@ export default function PosterDetailScreen() {
 
           {galleryPaths.length > 0 ? (
             <View>
-              <View style={[styles.coverWrap, { aspectRatio: coverAspect }]}>
+              <Pressable
+                onPress={() => setGalleryIndex(0)}
+                style={[styles.coverWrap, { aspectRatio: coverAspect }]}
+                accessibilityRole="image"
+                accessibilityLabel={`View photos of ${poster.title}`}
+              >
                 <Image
-                  source={{ uri: imageUrl("posters", galleryPaths[0]) }}
+                  source={{ uri: galleryUris[0] }}
                   style={styles.cover}
                   resizeMode="contain"
                   accessibilityLabel={poster.title}
                 />
-              </View>
+              </Pressable>
               {galleryPaths.length > 1 ? (
                 <FlatList
                   data={galleryPaths.slice(1)}
@@ -671,15 +679,20 @@ export default function PosterDetailScreen() {
                   keyExtractor={(path, index) => `${path}-${index}`}
                   showsHorizontalScrollIndicator={false}
                   contentContainerStyle={styles.strip}
-                  renderItem={({ item }) => (
-                    <View style={[styles.stripTile, { width: contentWidth / 3 }]}>
+                  renderItem={({ item, index }) => (
+                    <Pressable
+                      onPress={() => setGalleryIndex(index + 1)}
+                      style={[styles.stripTile, { width: contentWidth / 3 }]}
+                      accessibilityRole="image"
+                      accessibilityLabel={`View photo ${index + 2} of ${galleryPaths.length}`}
+                    >
                       <Image
                         source={{ uri: imageUrl("posters", item) }}
                         style={styles.stripImg}
                         resizeMode="cover"
                         accessibilityLabel={`${poster.title} — photo`}
                       />
-                    </View>
+                    </Pressable>
                   )}
                 />
               ) : null}
@@ -713,17 +726,21 @@ export default function PosterDetailScreen() {
             url={poster.contact_url}
           />
 
+          {/* Action rail — same plain icon+count treatment as the feed
+              card's rail (space-around, no chips), with a pressed tint so
+              every button reads as tappable. */}
           <View style={styles.actions}>
             <Pressable
               onPress={() => void toggleLike()}
               disabled={busy === "like"}
-              style={[styles.action, liked && styles.actionLiked]}
+              style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
               accessibilityRole="button"
+              accessibilityState={{ selected: liked, disabled: busy === "like" }}
               accessibilityLabel={liked ? "Remove like" : "Like this notice"}
             >
               <Ionicons
                 name={liked ? "heart" : "heart-outline"}
-                size={18}
+                size={19}
                 color={liked ? palette.crimson : palette.inkSoft}
               />
               {likeCount > 0 ? (
@@ -737,11 +754,11 @@ export default function PosterDetailScreen() {
               onPress={() =>
                 router.push({ pathname: "/poster/[id]/comments", params: { id: poster.id } })
               }
-              style={styles.action}
+              style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
               accessibilityRole="button"
               accessibilityLabel="Jump to comments"
             >
-              <Ionicons name="chatbubble-outline" size={17} color={palette.inkSoft} />
+              <Ionicons name="chatbubble-outline" size={18} color={palette.inkSoft} />
               {commentCount > 0 ? (
                 <Text style={styles.actionText}>{compactCount(commentCount)}</Text>
               ) : null}
@@ -750,13 +767,14 @@ export default function PosterDetailScreen() {
             <Pressable
               onPress={() => void toggleSave()}
               disabled={busy === "save"}
-              style={[styles.action, saved && styles.actionSaved]}
+              style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
               accessibilityRole="button"
+              accessibilityState={{ selected: saved, disabled: busy === "save" }}
               accessibilityLabel={saved ? "Remove from saved" : "Save this notice"}
             >
               <Ionicons
                 name={saved ? "bookmark" : "bookmark-outline"}
-                size={17}
+                size={18}
                 color={saved ? palette.moss : palette.inkSoft}
               />
               {saveCount > 0 ? (
@@ -768,7 +786,7 @@ export default function PosterDetailScreen() {
 
             <Pressable
               onPress={() => void share()}
-              style={styles.action}
+              style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
               accessibilityRole="button"
               accessibilityLabel="Share this notice"
             >
@@ -798,7 +816,7 @@ export default function PosterDetailScreen() {
               <Pressable
                 onPress={() =>
                   router.push({
-                    pathname: "/(app)/create",
+                    pathname: "/(app)/(tabs)/create",
                     params: { edit: poster.id },
                   })
                 }
@@ -896,6 +914,14 @@ export default function PosterDetailScreen() {
         label={reportTarget === "user" ? creatorName : "this notice"}
         onClose={() => setReportTarget(null)}
       />
+
+      {galleryIndex !== null ? (
+        <ImageGallery
+          uris={galleryUris}
+          initialIndex={galleryIndex}
+          onClose={() => setGalleryIndex(null)}
+        />
+      ) : null}
     </SafeAreaView>
   );
 }
@@ -905,7 +931,7 @@ function Header() {
   return (
     <View style={styles.header}>
       <Pressable
-        onPress={() => (router.canGoBack() ? router.back() : router.replace("/(app)"))}
+        onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))}
         style={styles.back}
         accessibilityLabel="Back"
       >
@@ -1069,25 +1095,23 @@ const useStyles = makeStyles((palette) =>
     actions: {
       flexDirection: "row",
       alignItems: "center",
-      justifyContent: "space-evenly",
+      justifyContent: "space-around",
       marginTop: 16,
-      paddingTop: 14,
+      paddingTop: 8,
+      paddingBottom: 4,
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: palette.line,
     },
     action: {
       flexDirection: "row",
       alignItems: "center",
-      gap: 6,
+      gap: 5,
       minHeight: 40,
       paddingHorizontal: 12,
-      borderRadius: 8,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: palette.line,
-      backgroundColor: palette.wall,
+      paddingVertical: 6,
+      borderRadius: 10,
     },
-    actionLiked: { borderColor: palette.crimson },
-    actionSaved: { borderColor: palette.moss },
+    actionPressed: { backgroundColor: palette.wall },
     actionText: { fontSize: 13, fontWeight: "600", color: palette.inkSoft },
     actionTextLiked: { color: palette.crimson },
     actionTextSaved: { color: palette.moss },

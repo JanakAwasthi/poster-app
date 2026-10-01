@@ -19,6 +19,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useAuth } from "@app/lib/auth-context";
+import { plainError } from "@app/lib/errors";
 import { resolveAvatar } from "@app/lib/image";
 import { removePushToken } from "@app/lib/push";
 import {
@@ -138,7 +139,7 @@ export default function SettingsScreen() {
       setAvatarSrc(resolveAvatar(defaults.avatarUrl));
       setStatus("ready");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not load your settings.");
+      setError(plainError(cause, "Could not load your settings."));
       setStatus("error");
     }
   }, []);
@@ -160,7 +161,10 @@ export default function SettingsScreen() {
     if (result.ok) {
       Alert.alert("Settings saved");
     } else if (/\s/.test(result.error)) {
-      Alert.alert("Could not save settings", result.error);
+      Alert.alert(
+        "Could not save settings",
+        plainError(result.error, "Could not save your settings. Try again."),
+      );
     } else {
       Alert.alert("Could not save settings. Please try again.");
     }
@@ -200,7 +204,10 @@ export default function SettingsScreen() {
       setConfirmPassword("");
       Alert.alert("Password updated");
     } else {
-      Alert.alert("Could not update password", result.error);
+      Alert.alert(
+        "Could not update password",
+        plainError(result.error, "Could not update the password. Try again."),
+      );
     }
   }
 
@@ -245,9 +252,11 @@ export default function SettingsScreen() {
       if (!savedPath.ok) throw new Error(savedPath.error);
       setAvatarSrc(resolveAvatar(uploaded.path));
     } catch (cause) {
+      const friendly = plainError(cause, "");
       Alert.alert(
         "Could not upload that photo",
-        cause instanceof Error ? uploadErrorMessage(cause.message) : "Try a JPG, PNG or WebP under 2 MB.",
+        friendly ||
+          uploadErrorMessage(cause instanceof Error ? cause.message : ""),
       );
     } finally {
       setAvatarBusy(false);
@@ -270,7 +279,12 @@ export default function SettingsScreen() {
     // Drop the push token while the session can still authorize the delete.
     await removePushToken();
     const { error: signOutError } = await supabase.auth.signOut();
-    if (signOutError) Alert.alert("Sign-out failed", signOutError.message);
+    if (signOutError) {
+      Alert.alert(
+        "Sign-out failed",
+        plainError(signOutError, "Could not sign out. Try again."),
+      );
+    }
   }
 
   const groupOn = (types: string[]) => !types.some((type) => notifPrefs[type] === false);

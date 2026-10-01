@@ -4,6 +4,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-nati
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useAuth } from "@app/lib/auth-context";
+import { plainError } from "@app/lib/errors";
 import { supabase } from "@app/lib/supabase/client";
 import { makeStyles } from "@app/lib/theme-context";
 
@@ -66,8 +67,10 @@ export default function AuthConfirmScreen() {
       const { error } = await supabase.auth.exchangeCodeForSession(code);
       if (error) {
         setMessage(
-          error.message ||
+          plainError(
+            error,
             "The confirmation link is invalid or has expired. Request a new one.",
+          ),
         );
         setStatus("failed");
         return;

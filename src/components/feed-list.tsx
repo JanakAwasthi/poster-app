@@ -13,6 +13,7 @@ import type { NativeScrollEvent, NativeSyntheticEvent } from "react-native";
 
 import type { FeedItem, FeedTab } from "@/lib/feed";
 import { PosterCard } from "@app/components/poster-card";
+import { plainError } from "@app/lib/errors";
 import { loadFeedPage } from "@app/lib/feed-client";
 import type { DeviceFix } from "@app/lib/location";
 import { makeStyles } from "@app/lib/theme-context";
@@ -99,7 +100,7 @@ export function FeedList({
         setStatus("ready");
       } catch (cause) {
         if (requestId !== requestRef.current) return;
-        setError(cause instanceof Error ? cause.message : "Could not load the feed.");
+        setError(plainError(cause, "Could not load the feed."));
         setStatus("error");
       } finally {
         // Unconditional: a superseded request still has spinners to release.

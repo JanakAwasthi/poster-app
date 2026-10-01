@@ -2,7 +2,7 @@
   "expo": {
     "name": "Poster",
     "slug": "poster-mobile",
-    "version": "1.0.0",
+    "version": "1.0.4",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "scheme": "poster",
@@ -138,7 +138,8 @@
             "image": "./assets/splash-icon.png"
           }
         }
-      ]
+      ],
+      "./plugins/withMailAppQueries.js"
     ],
     "experiments": {
       "typedRoutes": true

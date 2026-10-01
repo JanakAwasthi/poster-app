@@ -21,6 +21,7 @@ export { fonts } from "@app/lib/theme";
  * Runtime theme (spec §79): light / dark / system, mirrored from the web's
  * `user_preferences.theme` column (`theme_pref`). The resolved scheme drives
  * the palette handed to every screen; "system" follows the OS setting live.
+ * New installs default to dark; any stored choice (local or server) still wins.
  *
  * Persistence: the choice is written to AsyncStorage (instant, survives
  * relaunch, works signed-out) and to `user_preferences.theme` when signed in
@@ -48,7 +49,7 @@ function isThemePref(value: unknown): value is ThemePref {
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   const systemScheme = useColorScheme();
-  const [pref, setPrefState] = useState<ThemePref>("system");
+  const [pref, setPrefState] = useState<ThemePref>("dark");
   const userId = user?.id ?? null;
 
   // Local cache first so the right palette paints before any network hop.

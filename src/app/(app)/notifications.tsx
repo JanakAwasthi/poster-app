@@ -15,6 +15,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { relativeTime } from "@/lib/format";
 import { openNotificationTarget } from "@app/lib/push";
 import { makeStyles } from "@app/lib/theme-context";
+import { freshChannel } from "@app/lib/supabase/channels";
 import { supabase } from "@app/lib/supabase/client";
 
 /**
@@ -136,8 +137,7 @@ export default function NotificationsScreen() {
   // Live list (spec §47): realtime respects notifications RLS, so only this
   // viewer's rows ever arrive; INSERT = new row, UPDATE = read elsewhere.
   useEffect(() => {
-    const channel = supabase
-      .channel("notifications:list")
+    const channel = freshChannel("notifications:list")
       .on(
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "notifications" },

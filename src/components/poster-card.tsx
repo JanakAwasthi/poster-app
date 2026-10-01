@@ -10,6 +10,7 @@ import { SITE_URL } from "@app/lib/env";
 import { setFollow, setLike, setSave } from "@app/lib/interactions-client";
 import { imageUrl, resolveAvatar } from "@app/lib/image";
 import { CategoryIcon } from "@app/components/category-icon";
+import { ImageGallery } from "@app/components/image-gallery";
 import { makeStyles } from "@app/lib/theme-context";
 
 /** Web's row error labels, verbatim (`poster/src/components/poster-row.tsx`). */
@@ -41,7 +42,9 @@ function followErrorLabel(error: string): string {
  * Report live on the rail and the detail screen respectively — the card
  * itself carries no ••• menu.
  *
- * Tap anywhere on the body opens the detail screen; like/save flip
+ * Tap the photo to open the full-screen gallery (swipe between photos,
+ * counter + close overlay); tap anywhere else on the body opens the detail
+ * screen; like/save flip
  * locally first and reconcile with the server exactly like the web row
  * (optimistic upsert, rollback + label on failure); comments opens the
  * comments modal; Share hands the link to the OS share sheet — the web
@@ -58,6 +61,7 @@ export function PosterCard({ item }: { item: FeedItem }) {
   const [following, setFollowing] = useState(item.is_following);
   const [followBusy, setFollowBusy] = useState(false);
   const [busy, setBusy] = useState<"like" | "save" | null>(null);
+  const [galleryIndex, setGalleryIndex] = useState<number | null>(null);
 
   const own = user?.id === item.creator_id;
   const place = placeLabel([item.location_label, item.municipality ?? item.city]);
@@ -69,8 +73,13 @@ export function PosterCard({ item }: { item: FeedItem }) {
     item.image_width && item.image_height && item.image_height > 0
       ? Math.min(2, Math.max(0.6, item.image_width / item.image_height))
       : 1.5;
-  const extraPhotos =
-    item.image_paths.length > 1 ? item.image_paths.length - 1 : 0;
+  const galleryPaths = item.image_paths?.length
+    ? item.image_paths
+    : item.image_path
+      ? [item.image_path]
+      : [];
+  const galleryUris = galleryPaths.map((path) => imageUrl("posters", path));
+  const extraPhotos = galleryPaths.length > 1 ? galleryPaths.length - 1 : 0;
 
   function openDetail() {
     router.push({ pathname: "/poster/[id]", params: { id: item.id } });
@@ -225,10 +234,15 @@ export function PosterCard({ item }: { item: FeedItem }) {
           <Text style={styles.description}>{clampText(item.description)}</Text>
         ) : null}
 
-        {item.image_path ? (
-          <View style={styles.imageWrap}>
+        {galleryPaths.length > 0 ? (
+          <Pressable
+            onPress={() => setGalleryIndex(0)}
+            style={styles.imageWrap}
+            accessibilityRole="image"
+            accessibilityLabel={`View photos of ${item.title}`}
+          >
             <Image
-              source={{ uri: imageUrl("posters", item.image_path) }}
+              source={{ uri: galleryUris[0] }}
               style={[styles.image, { aspectRatio: aspect }]}
               resizeMode="contain"
               accessibilityLabel={item.title}
@@ -238,7 +252,7 @@ export function PosterCard({ item }: { item: FeedItem }) {
                 <Text style={styles.galleryBadgeText}>+{extraPhotos}</Text>
               </View>
             ) : null}
-          </View>
+          </Pressable>
         ) : null}
       </Pressable>
 
@@ -311,6 +325,14 @@ export function PosterCard({ item }: { item: FeedItem }) {
           ) : null}
         </Pressable>
       </View>
+
+      {galleryIndex !== null ? (
+        <ImageGallery
+          uris={galleryUris}
+          initialIndex={galleryIndex}
+          onClose={() => setGalleryIndex(null)}
+        />
+      ) : null}
     </View>
   );
 }

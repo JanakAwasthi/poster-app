@@ -1,5 +1,6 @@
 import { applicationSchema, type ApplicationInput } from "@/lib/validation/applications";
 import { ApiError, apiFetch } from "@app/lib/api";
+import { plainError } from "@app/lib/errors";
 import { fail, type ActionResult } from "@app/lib/results";
 import { supabase } from "@app/lib/supabase/client";
 
@@ -102,6 +103,10 @@ export function applicationErrorLabel(error: string): string {
     auth: "Sign in to apply.",
   };
   if (messages[error]) return messages[error];
-  if (/\s/.test(error)) return error;
+  // Human sentences (zod issues, sanitised engine errors) pass through;
+  // anything still smelling like internals falls back to the generic label.
+  if (/\s/.test(error)) {
+    return plainError(error, "Could not submit your application. Try again.");
+  }
   return "Could not submit your application. Try again.";
 }

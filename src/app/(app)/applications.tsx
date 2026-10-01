@@ -22,6 +22,7 @@ import {
   submitApplication,
   type ApplicationState,
 } from "@app/lib/applications-client";
+import { plainError } from "@app/lib/errors";
 import { makeStyles } from "@app/lib/theme-context";
 
 /**
@@ -85,7 +86,7 @@ export default function ApplicationsScreen() {
       }));
       setStatus("ready");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not load Poster Mode.");
+      setError(plainError(cause, "Could not load Poster Mode."));
       setStatus("error");
     }
   }, []);

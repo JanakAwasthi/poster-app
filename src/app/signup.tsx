@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
+import * as IntentLauncher from "expo-intent-launcher";
 import { Link, router } from "expo-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -17,6 +18,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { signUpSchema } from "@/lib/validation/auth";
+import { plainError } from "@app/lib/errors";
 import { signInWithGoogle } from "@app/lib/google-signin";
 import { supabase } from "@app/lib/supabase/client";
 import { makeStyles } from "@app/lib/theme-context";
@@ -46,6 +48,9 @@ export default function SignupScreen() {
   const [verifying, setVerifying] = useState(false);
   const [resending, setResending] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
+  // Guards against a double-tap racing the activity that openEmailApp launches
+  // (expo-intent-launcher throws ActivityAlreadyStartedException otherwise).
+  const emailAppBusy = useRef(false);
 
   function offerSignIn() {
     Alert.alert(
@@ -83,7 +88,10 @@ export default function SignupScreen() {
         offerSignIn();
         return;
       }
-      Alert.alert("Sign-up failed", error.message);
+      Alert.alert(
+        "Sign-up failed",
+        plainError(error, "Could not create your account. Try again."),
+      );
       return;
     }
     // An email that already exists comes back as a "success" with an empty
@@ -114,7 +122,10 @@ export default function SignupScreen() {
     });
     setVerifying(false);
     if (error) {
-      Alert.alert("Could not verify the code", error.message);
+      Alert.alert(
+        "Could not verify the code",
+        plainError(error, "That code could not be verified. Check it and try again."),
+      );
       return;
     }
     // Session created — the root guard swaps signup for the app.
@@ -130,7 +141,10 @@ export default function SignupScreen() {
     });
     setResending(false);
     if (error) {
-      Alert.alert("Could not send again", error.message);
+      Alert.alert(
+        "Could not send again",
+        plainError(error, "Could not resend the code. Try again shortly."),
+      );
       return;
     }
     Alert.alert(
@@ -139,17 +153,56 @@ export default function SignupScreen() {
     );
   }
 
-  function openEmailApp() {
-    void (async () => {
-      try {
-        await Linking.openURL("mailto:");
-      } catch {
-        Alert.alert(
-          "No email app found",
-          "Open your email app manually and tap the Poster confirmation link.",
-        );
+  /**
+   * Opens the user's mail app at its MAIN UI (inbox). An empty `mailto:` URI
+   * instead launches the compose screen, which hides the confirmation link.
+   * Android: MAIN + CATEGORY_APP_EMAIL resolves the default mail app's inbox
+   * (no `<queries>` needed — starting an activity ignores package visibility).
+   * If nothing handles it, fall back to launching Gmail by package, then alert.
+   * iOS: `message://` opens Apple Mail's inbox; `mailto:` compose is a last
+   * resort before the manual-open alert.
+   */
+  async function openEmailApp() {
+    if (emailAppBusy.current) return;
+    emailAppBusy.current = true;
+    try {
+      if (Platform.OS === "android") {
+        try {
+          // Resolves when the user comes back to this app; harmless either way.
+          await IntentLauncher.startActivityAsync("android.intent.action.MAIN", {
+            category: "android.intent.category.APP_EMAIL",
+          });
+          return;
+        } catch {
+          // No activity handles APP_EMAIL (or none is installed) — next try.
+        }
+        try {
+          IntentLauncher.openApplication("com.google.android.gm");
+          return;
+        } catch {
+          // Gmail not installed / not visible to package queries.
+        }
+      } else {
+        try {
+          await Linking.openURL("message://");
+          return;
+        } catch {
+          // Apple Mail not installed.
+        }
+        try {
+          await Linking.openURL("mailto:");
+          return;
+        } catch {
+          // No mail handler at all.
+        }
       }
-    })();
+      Alert.alert(
+        "No email app found",
+        "Open your email app manually and tap the Poster confirmation link.",
+      );
+    } finally {
+      emailAppBusy.current = false;
+    }
   }
 
   async function onGoogle() {
@@ -163,10 +216,8 @@ export default function SignupScreen() {
       result.error === "missing_config"
         ? "Google sign-in is not configured on this build yet."
         : "Could not sign in with Google. Try again.";
-    Alert.alert(
-      "Google sign-in failed",
-      result.detail ? `${base}\n\n${result.detail}` : base,
-    );
+    const detail = result.detail ? plainError(result.detail, "") : "";
+    Alert.alert("Google sign-in failed", detail ? `${base}\n\n${detail}` : base);
   }
 
   if (stage === "sent") {

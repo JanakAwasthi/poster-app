@@ -5,6 +5,7 @@
  * as the library documents them (type-based responses).
  */
 import { controlsOf, type SupabaseMockControls } from "@app/test-utils/supabase-mock";
+import { sha256Hex } from "@app/lib/nonce";
 
 jest.mock("react-native-nitro-google-signin", () => ({
   GoogleOneTapSignIn: {
@@ -47,6 +48,16 @@ type Loaded = {
   checkPlayServices: jest.MockedFunction<Nitro["GoogleOneTapSignIn"]["checkPlayServices"]>;
   configure: jest.MockedFunction<Nitro["GoogleOneTapSignIn"]["configure"]>;
 };
+
+type IdTokenParams = { provider?: string; token?: string; nonce?: string };
+
+/** Nonce handed to Supabase for the nth `signInWithIdToken` exchange. */
+function rawNonceOf(app: Loaded, attempt: number): string | undefined {
+  const exchange = app.client.calls
+    .filter((call) => call.method === "signInWithIdToken")
+    .at(attempt);
+  return (exchange?.args?.[0] as IdTokenParams | undefined)?.nonce;
+}
 
 async function load(clientId: string | undefined): Promise<Loaded> {
   if (clientId === undefined) {
@@ -111,25 +122,42 @@ describe("availability gate", () => {
 });
 
 describe("signInWithGoogle", () => {
-  it("configures once and exchanges the id token with Supabase", async () => {
+  it("pairs a fresh nonce across configure() and the Supabase exchange", async () => {
     const app = await load(CLIENT_ID);
     app.signIn.mockResolvedValue(response(SUCCESS));
     app.checkPlayServices.mockResolvedValue(undefined);
     app.client.configure({ session: null });
 
     expect(await app.mod.signInWithGoogle()).toEqual({ ok: true });
-    expect(app.configure).toHaveBeenCalledTimes(1);
-    expect(app.configure).toHaveBeenCalledWith({ webClientId: CLIENT_ID });
     expect(app.checkPlayServices).toHaveBeenCalledTimes(1);
 
-    const tokenCall = app.client.calls.find(
+    const firstConfigure = app.configure.mock.calls[0]?.[0];
+    expect(firstConfigure?.webClientId).toBe(CLIENT_ID);
+    expect(firstConfigure?.nonce).toMatch(/^[0-9a-f]{64}$/);
+
+    const firstExchange = app.client.calls.find(
       (call) => call.method === "signInWithIdToken",
     );
-    expect(tokenCall?.args?.[0]).toEqual({ provider: "google", token: "google-id-token" });
+    expect(firstExchange?.args?.[0]).toEqual({
+      provider: "google",
+      token: "google-id-token",
+      nonce: expect.any(String),
+    });
+    const firstRaw = rawNonceOf(app, 0);
+    // GoTrue re-hashes what it receives and compares it to the claim Google
+    // stamped from configure() — the two halves must describe one nonce.
+    expect(firstRaw).toMatch(/^[0-9a-f]{64}$/);
+    expect(sha256Hex(firstRaw ?? "")).toBe(firstConfigure?.nonce);
 
-    // A second sign-in reuses the same configure() call.
+    // A second sign-in mints a new nonce instead of replaying the first.
     expect(await app.mod.signInWithGoogle()).toEqual({ ok: true });
-    expect(app.configure).toHaveBeenCalledTimes(1);
+    expect(app.configure).toHaveBeenCalledTimes(2);
+    const secondConfigure = app.configure.mock.calls[1]?.[0];
+    const secondRaw = rawNonceOf(app, 1);
+    expect(secondRaw).toMatch(/^[0-9a-f]{64}$/);
+    expect(secondRaw).not.toBe(firstRaw);
+    expect(sha256Hex(secondRaw ?? "")).toBe(secondConfigure?.nonce);
+    expect(secondConfigure?.webClientId).toBe(CLIENT_ID);
   });
 
   it("creates an account when no saved credential exists", async () => {

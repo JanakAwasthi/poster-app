@@ -31,6 +31,7 @@ import {
 } from "@app/lib/comments-client";
 import { setCommentLike } from "@app/lib/interactions-client";
 import { makeStyles } from "@app/lib/theme-context";
+import { freshChannel } from "@app/lib/supabase/channels";
 import { supabase } from "@app/lib/supabase/client";
 
 /**
@@ -160,10 +161,9 @@ export default function CommentsModal() {
   // the row on soft delete (our own deletes already applied optimistically,
   // so both paths dedupe).
   useEffect(() => {
-    const channel = supabase
-      .channel(`poster:${posterId}`, {
-        config: { postgres_changes_options: { wait: true } },
-      })
+    const channel = freshChannel(`poster:${posterId}`, {
+      config: { postgres_changes_options: { wait: true } },
+    })
       .on(
         "postgres_changes",
         {

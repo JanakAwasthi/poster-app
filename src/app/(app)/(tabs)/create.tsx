@@ -22,6 +22,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { formatDateTime, placeLabel } from "@/lib/format";
 import { imageUrl } from "@/lib/image";
+import { plainError } from "@app/lib/errors";
 import { supabase } from "@app/lib/supabase/client";
 import {
   createPoster,
@@ -176,9 +177,18 @@ function publishErrorMessage(error: string, isEdit: boolean): string {
   };
   const known = messages[error];
   if (known) return known;
-  // Zod schema issues surface as human sentences (they contain spaces);
-  // bare snake_case codes fall through to the generic label like the web.
-  if (/\s/.test(error)) return error;
+  // Zod schema issues and sanitised engine errors surface as human
+  // sentences (they contain spaces) and pass through; bare snake_case
+  // codes fall through to the generic label like the web, and anything
+  // still smelling like internals is replaced by `plainError`.
+  if (/\s/.test(error)) {
+    return plainError(
+      error,
+      isEdit
+        ? "Could not save your changes. Try again."
+        : "Could not publish your poster. Try again.",
+    );
+  }
   return isEdit ? "Could not save your changes. Try again." : "Could not publish your poster. Try again.";
 }
 
@@ -443,7 +453,7 @@ export default function CreateScreen() {
       return;
     }
     if (router.canGoBack()) router.back();
-    else router.replace("/(app)");
+    else router.replace("/");
   }
 
   async function runUpload(key: string, rawUri: string, sourceWidth: number, sourceHeight: number) {

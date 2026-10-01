@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   Pressable,
   RefreshControl,
@@ -12,7 +13,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useLocalSearchParams, router } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 
 import { Ionicons } from "@expo/vector-icons";
 
@@ -21,7 +22,9 @@ import { CategoryIcon } from "@app/components/category-icon";
 import { LocationSheet } from "@app/components/location-sheet";
 import { PosterCard } from "@app/components/poster-card";
 import { useAuth } from "@app/lib/auth-context";
+import { plainError } from "@app/lib/errors";
 import { loadFeedPage } from "@app/lib/feed-client";
+import { requestDeviceFix } from "@app/lib/location";
 import { supabase } from "@app/lib/supabase/client";
 import { useCategories } from "@app/lib/use-categories";
 import { makeStyles } from "@app/lib/theme-context";
@@ -37,10 +40,11 @@ import { makeStyles } from "@app/lib/theme-context";
  * AsyncStorage and show as suggestions while the input is empty. Categories
  * live in a collapsed dropdown that opens on tap (spec §63 rail as an
  * accordion — the row is not shown until asked for) and order by the same
- * query the web wall orders by (`sort_order`). The location chip owns the
- * place switch — it edits `profiles.city`, the field For You ranks by and
- * Settings also owns; the Map button is gone by request, the set-city chip
- * covers place.
+ * query the web wall orders by (`sort_order`). "Use my location" in the
+ * location sheet asks for the foreground permission (spec §32, on demand)
+ * and switches the search to the `nearby` tab over the resulting fix —
+ * a pill shows the mode and clears it. The city chip still owns the
+ * profile city (the field For You ranks by and Settings also owns).
  */
 const RECENTS_KEY = "poster.explore.recents";
 const RECENTS_MAX = 5;
@@ -67,6 +71,9 @@ export default function ExploreScreen() {
   const [recents, setRecents] = useState<string[]>([]);
   const [city, setCity] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
+  // Set by "Use my location" only — state (not a ref) so the re-run picks
+  // it up; never requested on mount.
+  const [nearbyFix, setNearbyFix] = useState<{ lat: number; lng: number } | null>(null);
 
   const [items, setItems] = useState<FeedItem[]>([]);
   const [status, setStatus] = useState<Status>("loading");
@@ -140,10 +147,14 @@ export default function ExploreScreen() {
       const requestId = ++requestRef.current;
       try {
         const page = await loadFeedPage({
-          tab: "latest",
+          // With a device fix the search runs over `nearby`, the same
+          // server query the home Nearby tab uses; otherwise latest.
+          tab: nearbyFix ? "nearby" : "latest",
           cursor: mode === "more" ? cursorRef.current : null,
           q: deferred || undefined,
           cat: cat ?? undefined,
+          lat: nearbyFix?.lat,
+          lng: nearbyFix?.lng,
         });
         if (requestId !== requestRef.current) return;
         cursorRef.current = page.nextCursor;
@@ -166,7 +177,7 @@ export default function ExploreScreen() {
         }
       } catch (cause) {
         if (requestId !== requestRef.current) return;
-        setError(cause instanceof Error ? cause.message : "Could not load the results.");
+        setError(plainError(cause, "Could not load the results."));
         setStatus("error");
       } finally {
         setRefreshing(false);
@@ -174,7 +185,7 @@ export default function ExploreScreen() {
         moreInFlight.current = false;
       }
     },
-    [deferred, cat],
+    [deferred, cat, nearbyFix],
   );
 
   // Debounced trigger (§63): every filter change re-runs the search after
@@ -202,6 +213,25 @@ export default function ExploreScreen() {
     setStatus("loading");
     setError(null);
     void run("reset");
+  }
+
+  // "Use my location" from the sheet: one permission prompt, one fix, then
+  // the search re-runs over `nearby` (the run callback's dependency). A
+  // refusal never re-runs anything — the current results stay put.
+  async function onUseLocation() {
+    const fix = await requestDeviceFix();
+    if (!fix.ok) {
+      Alert.alert(
+        "Location unavailable",
+        fix.reason === "denied"
+          ? "Location permission is off. Allow it in your phone's settings to search near you."
+          : fix.reason === "blocked"
+            ? "Location access is blocked for this app. Turn it on in your phone's settings to search near you."
+            : "We could not get your current location. Try again somewhere with a clear view of the sky.",
+      );
+      return;
+    }
+    setNearbyFix({ lat: fix.lat, lng: fix.lng });
   }
 
   function pickRecent(recent: string) {
@@ -357,6 +387,18 @@ export default function ExploreScreen() {
             ) : null}
           </View>
         ) : null}
+        {nearbyFix ? (
+          <Pressable
+            onPress={() => setNearbyFix(null)}
+            style={styles.nearbyPill}
+            accessibilityRole="button"
+            accessibilityLabel="Searching near you. Clear to search everywhere."
+          >
+            <Ionicons name="navigate" size={13} color={palette.crimson} />
+            <Text style={styles.nearbyText}>Posts near you</Text>
+            <Text style={styles.nearbyClear}>Clear</Text>
+          </Pressable>
+        ) : null}
       </View>
 
       <FlatList
@@ -397,7 +439,9 @@ export default function ExploreScreen() {
                   ? `No notices match “${deferred}”.`
                   : cat
                     ? "No notices in this category yet."
-                    : "Nothing posted here yet."}
+                    : nearbyFix
+                      ? "Nothing posted near you yet."
+                      : "Nothing posted here yet."}
               </Text>
             )}
           </View>
@@ -417,7 +461,7 @@ export default function ExploreScreen() {
         initialCity={city}
         onClose={() => setSheetOpen(false)}
         onCitySaved={(next) => setCity(next || null)}
-        onUseLocation={() => router.replace("/(app)")}
+        onUseLocation={() => void onUseLocation()}
       />
     </SafeAreaView>
   );
@@ -494,6 +538,20 @@ const useStyles = makeStyles((palette) =>
     },
     dropdownText: { fontSize: 13, fontWeight: "600", color: palette.inkSoft },
     dropdownTextActive: { color: palette.ink, fontWeight: "700" },
+    nearbyPill: {
+      flexDirection: "row",
+      alignItems: "center",
+      alignSelf: "flex-start",
+      gap: 6,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: 999,
+      backgroundColor: palette.wall,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: palette.crimson,
+    },
+    nearbyText: { fontSize: 13, fontWeight: "700", color: palette.ink },
+    nearbyClear: { fontSize: 13, fontWeight: "600", color: palette.crimson },
     dropdown: {
       marginTop: 6,
       borderRadius: 12,
