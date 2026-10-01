@@ -1,14 +1,10 @@
-const path = require("path");
 const { getDefaultConfig } = require("expo/metro-config");
-
-const posterRoot = path.resolve(__dirname, "..", "poster");
 
 /** @type {import('expo/metro-config').MetroConfig} */
 const config = getDefaultConfig(__dirname);
 
-// The mobile app imports shared source from the web repo (read-only).
-// Path aliases themselves live in tsconfig.json (Metro reads them from there);
-// watchFolders only tells Metro to watch the sibling checkout.
-config.watchFolders = [posterRoot];
+// Shared web code is vendored under src/shared/ (synced from the sibling
+// poster/ repo by scripts/sync-shared.mjs), so no sibling watchFolder is
+// needed - which also lets EAS cloud builds bundle without the web checkout.
 
 module.exports = config;
