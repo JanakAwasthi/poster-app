@@ -26,7 +26,8 @@ import { makeStyles } from "@app/lib/theme-context";
  * `@username` like the web page; own id redirects to the Profile tab.
  * Follow/Moderate follow the web buttons: `setFollow` mirrors the web
  * follow button, Message goes through `openConversation` with its verbatim
- * friendly errors (blocked / not accepting messages / rate limits).
+ * friendly errors (blocked / not accepting messages / rate limits). The
+ * Followers/Following stats open their list screens (spec §64).
  */
 type Status = "loading" | "ready" | "error";
 
@@ -101,6 +102,16 @@ export default function ProfileDetailScreen() {
     void run();
   }
 
+  // Spec §64: Followers/Following open their list screens; "posts" is a
+  // no-op here because the wall below already lists every post.
+  function onStatPress(stat: "posts" | "followers" | "following") {
+    if (!data || stat === "posts") return;
+    router.push({
+      pathname: stat === "followers" ? "/followers" : "/following",
+      params: { id: data.profile.id },
+    });
+  }
+
   const isSelf = data !== null && user !== null && data.profile.id === user.id;
 
   return (
@@ -144,8 +155,10 @@ export default function ProfileDetailScreen() {
           header={
             <ProfileCard
               profile={data.profile}
+              postCount={data.postCount}
               followerCount={followers}
               followingCount={data.followingCount}
+              onStatPress={onStatPress}
               actions={
                 isSelf ? undefined : (
                   <>

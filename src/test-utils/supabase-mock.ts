@@ -42,6 +42,7 @@ export type SupabaseMockConfig = {
   signInWithIdToken?: (
     options: unknown,
   ) => Promise<{ error: MockQueryError | null }>;
+  updateUser?: (options: unknown) => Promise<{ error: MockQueryError | null }>;
 };
 
 export type SupabaseMockControls = {
@@ -153,6 +154,11 @@ export function createSupabaseMock(): SupabaseMockModule {
       signInWithIdToken(options: unknown): Promise<{ error: MockQueryError | null }> {
         calls.push({ source: "auth", method: "signInWithIdToken", args: [options] });
         if (config.signInWithIdToken) return config.signInWithIdToken(options);
+        return Promise.resolve({ error: null });
+      },
+      updateUser(options: unknown): Promise<{ error: MockQueryError | null }> {
+        calls.push({ source: "auth", method: "updateUser", args: [options] });
+        if (config.updateUser) return config.updateUser(options);
         return Promise.resolve({ error: null });
       },
       onAuthStateChange(): {

@@ -180,7 +180,7 @@ describe("loadFeedPage — For You default wall", () => {
     expect(mock.callsTo("profiles")).toHaveLength(0);
   });
 
-  it("keeps followed creators ahead of the rest under followsFirst", async () => {
+  it("keeps followed creators ahead of the rest under foryouOrder", async () => {
     const all = rows(6);
     mock.configure({
       session: { user: { id: VIEWER } },
@@ -194,7 +194,7 @@ describe("loadFeedPage — For You default wall", () => {
 
     const page = await loadFeedPage(
       { tab: "foryou" },
-      { shuffle: true, followsFirst: true },
+      { shuffle: true, foryouOrder: true },
     );
 
     expect(page.items).toHaveLength(all.length);
@@ -202,6 +202,104 @@ describe("loadFeedPage — For You default wall", () => {
     expect(page.items.map((item) => item.id).sort()).toEqual(
       all.map((row) => row.id).sort(),
     );
+  });
+
+  it("sinks already-viewed posts to the end under foryouOrder", async () => {
+    const all = rows(4);
+    mock.configure({
+      session: { user: { id: VIEWER } },
+      tables: {
+        posters: { data: all },
+        poster_likes: { data: [] },
+        saved_posters: { data: [] },
+        follows: {
+          data: [
+            { followee_id: all[0].creator_id },
+            { followee_id: all[1].creator_id },
+          ],
+        },
+        poster_views: { data: [{ poster_id: all[0].id }] },
+      },
+    });
+
+    const page = await loadFeedPage(
+      { tab: "foryou" },
+      { shuffle: true, foryouOrder: true },
+    );
+
+    const ids = page.items.map((item) => item.id);
+    // all[0] is followed but already viewed → last bucket; fresh all[1] leads.
+    expect(ids[0]).toBe(all[1].id);
+    expect(ids[ids.length - 1]).toBe(all[0].id);
+    // The fresh unfollowed pair fills the middle bucket (shuffled inside).
+    expect(ids.slice(1, 3).sort()).toEqual([all[2].id, all[3].id].sort());
+    // Views are read for this pool only, scoped to the viewer.
+    const viewerEq = mock
+      .callsTo("poster_views")
+      .find((call) => call.method === "eq" && call.args[0] === "viewer_id");
+    expect(viewerEq?.args[1]).toBe(VIEWER);
+    const poolIn = mock
+      .callsTo("poster_views")
+      .find((call) => call.method === "in" && call.args[0] === "poster_id");
+    expect(poolIn?.args[1]).toEqual(all.map((row) => row.id));
+  });
+
+  it("leads with fresh unfollowed posts when every followed post was viewed", async () => {
+    const all = rows(4);
+    mock.configure({
+      session: { user: { id: VIEWER } },
+      tables: {
+        posters: { data: all },
+        poster_likes: { data: [] },
+        saved_posters: { data: [] },
+        follows: { data: [{ followee_id: all[0].creator_id }] },
+        poster_views: { data: [{ poster_id: all[0].id }] },
+      },
+    });
+
+    const page = await loadFeedPage(
+      { tab: "foryou" },
+      { shuffle: true, foryouOrder: true },
+    );
+
+    const ids = page.items.map((item) => item.id);
+    // Bucket 1 is empty, so the fresh unfollowed trio leads; viewed is last.
+    expect(ids.slice(0, 3).sort()).toEqual([all[1].id, all[2].id, all[3].id].sort());
+    expect(ids[3]).toBe(all[0].id);
+  });
+
+  it("treats the viewer's own posts as followed-tier even when they follow nobody", async () => {
+    const own = {
+      ...makeRow(50),
+      creator_id: VIEWER,
+      creator: {
+        id: VIEWER,
+        username: "me",
+        full_name: "Me",
+        avatar_url: null,
+        is_verified: false,
+      },
+    };
+    const others = rows(2, 60);
+    const all = [own, ...others];
+    mock.configure({
+      session: { user: { id: VIEWER } },
+      tables: {
+        posters: { data: all },
+        poster_likes: { data: [] },
+        saved_posters: { data: [] },
+        follows: { data: [] },
+        poster_views: { data: [] },
+      },
+    });
+
+    const page = await loadFeedPage(
+      { tab: "foryou" },
+      { shuffle: true, foryouOrder: true },
+    );
+
+    expect(page.items[0].id).toBe(own.id);
+    expect(page.items).toHaveLength(all.length);
   });
 
   it("fetches a multi-page pool when opts ask for one", async () => {

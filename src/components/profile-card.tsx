@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { Image, StyleSheet, Text, View } from "react-native";
+import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 import type { ReactNode } from "react";
 
 import { compactCount, formatDateTime } from "@/lib/format";
@@ -11,20 +11,28 @@ import { makeStyles } from "@app/lib/theme-context";
  * The profile header card (spec §64) — the native counterpart of the web
  * profile page's `poster/src/app/(public)/profile/[id]/page.tsx` section:
  * avatar (private path or Google URL), name + verified check, @username,
- * city, joined date, bio and the live Notice/Follower/Following stats.
+ * city, joined date, bio and the live Post/Follower/Following stats.
+ * `postCount` is passed in (counted live by `loadProfile`, not read from
+ * the trigger-maintained `post_count` column) like the follow totals.
+ * Each stat becomes a button when the host passes `onStatPress` (spec §64:
+ * Posts opens the posts modal, Followers/Following their list screens).
  * Buttons (Edit profile / Follow / Message) are passed in as `actions`
  * because only the screen owns that state.
  */
 export function ProfileCard({
   profile,
+  postCount,
   followerCount,
   followingCount,
   actions,
+  onStatPress,
 }: {
   profile: ProfileRow;
+  postCount: number;
   followerCount: number;
   followingCount: number;
   actions?: ReactNode;
+  onStatPress?: (stat: "posts" | "followers" | "following") => void;
 }) {
   const { styles } = useStyles();
 
@@ -34,10 +42,10 @@ export function ProfileCard({
   const joined = formatDateTime(profile.created_at).split(",")[0];
 
   const stats = [
-    { label: "Notices", value: profile.post_count },
-    { label: "Followers", value: followerCount },
-    { label: "Following", value: followingCount },
-  ];
+    { key: "posts", label: "Posts", value: postCount },
+    { key: "followers", label: "Followers", value: followerCount },
+    { key: "following", label: "Following", value: followingCount },
+  ] as const;
 
   return (
     <View style={styles.card}>
@@ -84,12 +92,30 @@ export function ProfileCard({
       {profile.bio ? <Text style={styles.bio}>{profile.bio}</Text> : null}
 
       <View style={styles.statsRow}>
-        {stats.map((stat) => (
-          <View key={stat.label} style={styles.stat}>
-            <Text style={styles.statValue}>{compactCount(stat.value)}</Text>
-            <Text style={styles.statLabel}>{stat.label}</Text>
-          </View>
-        ))}
+        {stats.map((stat) => {
+          const body = (
+            <>
+              <Text style={styles.statValue}>{compactCount(stat.value)}</Text>
+              <Text style={styles.statLabel}>{stat.label}</Text>
+            </>
+          );
+          return onStatPress ? (
+            <Pressable
+              key={stat.key}
+              style={styles.stat}
+              onPress={() => onStatPress(stat.key)}
+              accessibilityRole="button"
+              accessibilityLabel={`${stat.label}: ${compactCount(stat.value)}`}
+              hitSlop={6}
+            >
+              {body}
+            </Pressable>
+          ) : (
+            <View key={stat.key} style={styles.stat}>
+              {body}
+            </View>
+          );
+        })}
       </View>
 
       {actions ? <View style={styles.actions}>{actions}</View> : null}

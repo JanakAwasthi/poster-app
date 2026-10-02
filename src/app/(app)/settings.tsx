@@ -18,8 +18,13 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import {
+  DELETION_GRACE_DAYS,
+  scheduleAccountDeletion,
+} from "@app/lib/account-client";
 import { useAuth } from "@app/lib/auth-context";
 import { plainError } from "@app/lib/errors";
+import { googleSignInAvailable, signInWithGoogle } from "@app/lib/google-signin";
 import { resolveAvatar } from "@app/lib/image";
 import { removePushToken } from "@app/lib/push";
 import {
@@ -42,8 +47,10 @@ import { uploadErrorMessage, uploadImage } from "@app/lib/upload-client";
  * writes. Profile + privacy save together via "Save settings" (one round
  * trip, web parity); notification opt-outs save the moment a switch flips;
  * Appearance writes `user_preferences.theme` through theme-context.
- * Account deletion is not part of the current product (only admins delete
- * accounts, in the web moderation console), so it is not offered here.
+ * Account deletion follows the recoverable pattern: the Security section
+ * schedules it behind re-verification (password, or Google for Google
+ * sign-ups), the root guard then blocks the app with a Restore button
+ * until the 30-day grace ends — the purge itself stays with the backend.
  */
 type Status = "loading" | "ready" | "error";
 
@@ -116,6 +123,9 @@ export default function SettingsScreen() {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const [deletePassword, setDeletePassword] = useState("");
+  const [deleteBusy, setDeleteBusy] = useState(false);
 
   const run = useCallback(async () => {
     try {
@@ -209,6 +219,109 @@ export default function SettingsScreen() {
         plainError(result.error, "Could not update the password. Try again."),
       );
     }
+  }
+
+  /**
+   * Delete-account verification (spec §65): re-prove the identity before
+   * the flag is written — password first, Google for Google sign-ups —
+   * then flag, drop the push token and sign out. The root guard takes
+   * over from there (Restore stays available for 30 days).
+   */
+  const deleteWithGoogle =
+    user?.app_metadata?.provider === "google" && googleSignInAvailable;
+
+  async function onDeleteAccount() {
+    if (deleteBusy) return;
+    if (!deletePassword) {
+      Alert.alert("Enter your password first.");
+      return;
+    }
+    setDeleteBusy(true);
+    // Confirm the password against the same session (web parity with the
+    // password change above): a wrong password never schedules anything.
+    // No email means no password to confirm against — refuse rather than
+    // schedule an unverified deletion.
+    if (!user?.email) {
+      setDeleteBusy(false);
+      Alert.alert(
+        "Cannot verify this account",
+        "This account has no password to confirm with. Sign in with Google to verify the deletion.",
+      );
+      return;
+    }
+    const { error: verifyError } = await supabase.auth.signInWithPassword({
+      email: user.email,
+      password: deletePassword,
+    });
+    if (verifyError) {
+      setDeleteBusy(false);
+      Alert.alert("Password is incorrect.");
+      return;
+    }
+    await finishDeletion();
+  }
+
+  async function onDeleteAccountGoogle() {
+    if (deleteBusy) return;
+    setDeleteBusy(true);
+    const result = await signInWithGoogle();
+    if (!result.ok) {
+      setDeleteBusy(false);
+      if (result.error === "cancelled") return;
+      Alert.alert(
+        "Could not verify with Google",
+        plainError(
+          result.detail ?? "Google verification failed.",
+          "Could not verify with Google. Try again.",
+        ),
+      );
+      return;
+    }
+    // Never schedule a deletion for a session that isn't the account being
+    // deleted: a different Google account on this device signs us out
+    // instead (its own flag must be scheduled from its own session).
+    const { data } = await supabase.auth.getSession();
+    if (data.session?.user.id !== user?.id) {
+      setDeleteBusy(false);
+      Alert.alert(
+        "Different Google account",
+        "That Google account isn't the one you're signed in with. You have been signed out — sign in again to delete this account.",
+      );
+      await supabase.auth.signOut();
+      return;
+    }
+    await finishDeletion();
+  }
+
+  async function finishDeletion() {
+    // The push token dies with the account — remove it while this session
+    // still authorizes the RLS delete (spec §48).
+    await removePushToken();
+    const result = await scheduleAccountDeletion();
+    if (!result.ok) {
+      setDeleteBusy(false);
+      Alert.alert(
+        "Could not delete the account",
+        plainError(result.error, "Could not schedule the deletion. Try again."),
+      );
+      return;
+    }
+    const { error: signOutError } = await supabase.auth.signOut();
+    setDeleteBusy(false);
+    if (signOutError) {
+      // The flag already persisted server-side — the recovery gate shows
+      // once the session actually ends.
+      Alert.alert(
+        "Deletion scheduled",
+        plainError(
+          signOutError,
+          "Your account is scheduled for deletion. Sign out and sign back in to reach the recovery screen.",
+        ),
+      );
+      return;
+    }
+    // On success the root guard flips to the login screens; signing back
+    // in during the grace period lands on the recovery gate.
   }
 
   /** Compress like the web's 512px avatar pipeline, then upload + save. */
@@ -496,6 +609,77 @@ export default function SettingsScreen() {
             >
               <Text style={styles.ghostButtonText}>Update password</Text>
             </Pressable>
+
+            {deleting ? (
+              <View style={styles.deleteBox}>
+                <Text style={styles.deleteTitle}>Delete your account?</Text>
+                <Text style={styles.hint}>
+                  The account is scheduled for permanent deletion in {DELETION_GRACE_DAYS}{" "}
+                  days. Sign in again any time before then to restore it — after that
+                  your profile, notices and messages are removed for good.
+                </Text>
+                {deleteWithGoogle ? (
+                  <Pressable
+                    onPress={() => void onDeleteAccountGoogle()}
+                    disabled={deleteBusy}
+                    style={[styles.dangerButton, deleteBusy && styles.busy]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Confirm with Google and delete account"
+                  >
+                    <Text style={styles.dangerButtonText}>
+                      {deleteBusy ? "Deleting…" : "Confirm with Google & delete"}
+                    </Text>
+                  </Pressable>
+                ) : (
+                  <>
+                    <Field
+                      label="Confirm your password"
+                      value={deletePassword}
+                      onChangeText={setDeletePassword}
+                      maxLength={72}
+                      secureTextEntry
+                      autoComplete="password"
+                      placeholder="Password"
+                    />
+                    <Pressable
+                      onPress={() => void onDeleteAccount()}
+                      disabled={deleteBusy || !deletePassword}
+                      style={[
+                        styles.dangerButton,
+                        (deleteBusy || !deletePassword) && styles.busy,
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Delete account"
+                    >
+                      <Text style={styles.dangerButtonText}>
+                        {deleteBusy ? "Deleting…" : "Delete account"}
+                      </Text>
+                    </Pressable>
+                  </>
+                )}
+                <Pressable
+                  onPress={() => {
+                    setDeleting(false);
+                    setDeletePassword("");
+                  }}
+                  disabled={deleteBusy}
+                  style={[styles.ghostButton, deleteBusy && styles.busy]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel account deletion"
+                >
+                  <Text style={styles.ghostButtonText}>Cancel</Text>
+                </Pressable>
+              </View>
+            ) : (
+              <Pressable
+                onPress={() => setDeleting(true)}
+                style={styles.dangerButton}
+                accessibilityRole="button"
+                accessibilityLabel="Delete account"
+              >
+                <Text style={styles.dangerButtonText}>Delete account</Text>
+              </Pressable>
+            )}
           </Section>
 
           <Section title="Poster Mode" hint="Apply once to publish notices as a contributor.">
@@ -762,5 +946,13 @@ const useStyles = makeStyles(
         alignItems: "center",
       },
       dangerButtonText: { color: palette.crimson, fontSize: 15, fontWeight: "700" },
+      deleteBox: {
+        gap: 10,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: palette.crimson,
+        borderRadius: 12,
+        padding: 12,
+      },
+      deleteTitle: { fontSize: 15, fontWeight: "800", color: palette.crimson },
     }),
 );

@@ -19,11 +19,12 @@ import { supabase } from "@app/lib/supabase/client";
  * transport differs (direct PostgREST instead of a Server Function POST).
  * No mobile-only business rules — when the web's feed logic changes, port
  * the change here in the same commit. The single deliberate exception is
- * the presentation pass in `loadFeedPage({ ..., }, { shuffle, followsFirst })`:
+ * the presentation pass in `loadFeedPage({ ..., }, { shuffle, foryouOrder })`:
  * the owner asked for the Home wall to look different on every refresh, so
- * the *display* order of a page can be randomised (and followed creators
- * surfaced first) while the query, cursor and server order stay
- * byte-identical to web.
+ * the *display* order of a page can be randomised — the For You wall
+ * buckets fresh posts from followed (or your own) creators first, then
+ * fresh posts from everyone else, then anything already viewed — while the
+ * query, cursor and server order stay byte-identical to web.
  */
 
 const COLUMNS = `
@@ -159,9 +160,9 @@ async function selectPage(
       return nearbyPage(query, q, category.id, pageSize);
     case "foryou":
       // The default wall holds every active public post — personalisation
-      // lives in the presentation pass (follows-first + pool reshuffle),
-      // never as a query filter, so the wall can never shrink to the
-      // viewer's follows or city.
+      // lives in the presentation pass (fresh-followed-first bucketing +
+      // pool reshuffle), never as a query filter, so the wall can never
+      // shrink to the viewer's follows or city.
       return latestPage(query, q, category.id, pageSize);
     case "saved":
       return savedPage(query, userId, pageSize);
@@ -567,7 +568,7 @@ function shuffleInPlace<T>(rows: T[]): void {
 
 export async function loadFeedPage(
   query: FeedQuery,
-  opts?: { shuffle?: boolean; followsFirst?: boolean; poolPages?: number },
+  opts?: { shuffle?: boolean; foryouOrder?: boolean; poolPages?: number },
 ): Promise<FeedPage> {
   const { data: sessionData } = await supabase.auth.getSession();
   const userId = sessionData.session?.user.id ?? null;
@@ -589,8 +590,8 @@ export async function loadFeedPage(
   // Presentation-only randomisation: `nextCursor` above was derived from the
   // unshuffled, canonical page, so keyset/offset paging keeps working — only
   // the order the items are shown in changes, and only per load.
-  if (opts?.followsFirst && userId && items.length > 1) {
-    items = await followsFirst(items, userId);
+  if (opts?.foryouOrder && userId && items.length > 1) {
+    items = await presentForYou(items, userId);
   } else if (opts?.shuffle) {
     shuffleInPlace(items);
   }
@@ -602,15 +603,29 @@ export async function loadFeedPage(
 }
 
 /**
- * Splits the pool so notices from followed creators come first and shuffles
- * both halves — the default For You wall's "Facebook-like" presentation.
- * Shuffling the followed half too means a refresh still surfaces different
- * posts even when followed creators fill the pool. Cursor-independent, so it
- * stays display-only; a failed follows lookup degrades to a plain shuffle
- * rather than losing randomness.
+ * The For You wall's "Facebook-like" presentation: three shuffled buckets,
+ * concatenated in order —
+ *
+ * 1. fresh (never viewed) posts from creators the viewer follows, or that
+ *    the viewer themselves posted;
+ * 2. fresh posts from everyone else;
+ * 3. posts the viewer already opened (a `poster_views` row — views are
+ *    recorded when a poster detail mounts, never on feed scroll, so a post
+ *    sinks only after it was actually read).
+ *
+ * Cursor-independent (the cursor came from the unshuffled canonical page),
+ * so it stays display-only. Partitioning runs per fetched pool (each load
+ * covers `poolPages` pages), so a viewed row on page 2 can still sort ahead
+ * of page 1's viewed rows — accepted, the wall is a presentation surface,
+ * not a ranked query. Degradation: a failed follows lookup falls back to a
+ * plain shuffle (losing the order rather than the randomness); a failed
+ * views lookup is treated as "nothing viewed", so the follows-first order
+ * still applies.
  */
-async function followsFirst(items: FeedItem[], userId: string): Promise<FeedItem[]> {
+async function presentForYou(items: FeedItem[], userId: string): Promise<FeedItem[]> {
   const creatorIds = [...new Set(items.map((item) => item.creator_id))];
+  const poolIds = items.map((item) => item.id);
+
   const followed = new Set<string>();
   try {
     // Scoped to just the creators in this pool — one small query either way.
@@ -627,9 +642,28 @@ async function followsFirst(items: FeedItem[], userId: string): Promise<FeedItem
     return shuffled;
   }
 
-  const leading = items.filter((item) => followed.has(item.creator_id));
-  const rest = items.filter((item) => !followed.has(item.creator_id));
-  shuffleInPlace(leading);
-  shuffleInPlace(rest);
-  return [...leading, ...rest];
+  const viewed = new Set<string>();
+  try {
+    // Scoped to this pool too. RLS (`views_select`) already narrows rows to
+    // `viewer_id = auth.uid()`; the eq() just documents the intent.
+    const { data, error } = await supabase
+      .from("poster_views")
+      .select("poster_id")
+      .eq("viewer_id", userId)
+      .in("poster_id", poolIds);
+    if (error) throw error;
+    for (const row of data ?? []) viewed.add(row.poster_id);
+  } catch {
+    // Treated as "nothing viewed" — the follows-first order still applies.
+  }
+
+  const mineOrFollowed = (item: FeedItem): boolean =>
+    item.creator_id === userId || followed.has(item.creator_id);
+  const freshFollowed = items.filter((item) => mineOrFollowed(item) && !viewed.has(item.id));
+  const freshRest = items.filter((item) => !mineOrFollowed(item) && !viewed.has(item.id));
+  const seen = items.filter((item) => viewed.has(item.id));
+  shuffleInPlace(freshFollowed);
+  shuffleInPlace(freshRest);
+  shuffleInPlace(seen);
+  return [...freshFollowed, ...freshRest, ...seen];
 }

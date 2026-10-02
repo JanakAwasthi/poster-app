@@ -6,6 +6,8 @@ import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
+import { AccountDeletionGate } from "@app/components/account-deletion";
+import { deletionScheduledFor } from "@app/lib/account-client";
 import { AuthProvider, useAuth } from "@app/lib/auth-context";
 import {
   notificationDataFromPayload,
@@ -41,35 +43,42 @@ export default function RootLayout() {
 }
 
 function RootNavigator() {
-  const { isLoading, session } = useAuth();
+  const { isLoading, session, user } = useAuth();
   const { scheme, palette } = useTheme();
 
   return (
     <View style={styles.flex}>
       {/* Status-bar tint follows the resolved theme (spec §79). */}
       <StatusBar style={scheme === "dark" ? "light" : "dark"} />
-      <Stack>
-        <Stack.Protected guard={!!session}>
-          <Stack.Screen name="(app)" options={{ headerShown: false }} />
-          {/* Detail lives outside the tab navigator so the gallery takes the
-              full screen and back pops to wherever the sheet was opened from. */}
-          <Stack.Screen name="poster/[id]/index" options={{ headerShown: false }} />
-          <Stack.Screen
-            name="poster/[id]/comments"
-            options={{ presentation: "modal", headerShown: false }}
-          />
-          {/* The chat thread renders inside the (app) group so the tab bar
-              stays reachable; its own header carries the peer. */}
-          <Stack.Screen name="messages/[id]" options={{ headerShown: false }} />
-        </Stack.Protected>
-        <Stack.Protected guard={!session}>
-          <Stack.Screen name="login" options={{ headerShown: false }} />
-          <Stack.Screen name="signup" options={{ headerShown: false }} />
-        </Stack.Protected>
-        {/* Email confirmation lands here from either auth state — the deep
-            link may arrive before or after the exchange mints a session. */}
-        <Stack.Screen name="auth" options={{ headerShown: false }} />
-      </Stack>
+      {/* A pending recoverable deletion replaces the whole shell — no
+          route (not even login) is reachable until it is restored or the
+          30-day grace has passed (spec §65). */}
+      {!isLoading && session && user && deletionScheduledFor(user) ? (
+        <AccountDeletionGate user={user} />
+      ) : (
+        <Stack>
+          <Stack.Protected guard={!!session}>
+            <Stack.Screen name="(app)" options={{ headerShown: false }} />
+            {/* Detail lives outside the tab navigator so the gallery takes the
+                full screen and back pops to wherever the sheet was opened from. */}
+            <Stack.Screen name="poster/[id]/index" options={{ headerShown: false }} />
+            <Stack.Screen
+              name="poster/[id]/comments"
+              options={{ presentation: "modal", headerShown: false }}
+            />
+            {/* The chat thread renders inside the (app) group so the tab bar
+                stays reachable; its own header carries the peer. */}
+            <Stack.Screen name="messages/[id]" options={{ headerShown: false }} />
+          </Stack.Protected>
+          <Stack.Protected guard={!session}>
+            <Stack.Screen name="login" options={{ headerShown: false }} />
+            <Stack.Screen name="signup" options={{ headerShown: false }} />
+          </Stack.Protected>
+          {/* Email confirmation lands here from either auth state — the deep
+              link may arrive before or after the exchange mints a session. */}
+          <Stack.Screen name="auth" options={{ headerShown: false }} />
+        </Stack>
+      )}
       <PushRegistrar />
       {isLoading ? (
         <View style={[styles.loading, { backgroundColor: palette.wall }]}>

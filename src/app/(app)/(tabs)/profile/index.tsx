@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
-import { router } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
+import { router, useFocusEffect } from "expo-router";
+import { useCallback, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -23,12 +23,17 @@ import { supabase } from "@app/lib/supabase/client";
 import { makeStyles } from "@app/lib/theme-context";
 
 /**
- * Own profile (spec §64) — the Profile tab. Header card (Your Notices +
+ * Own profile (spec §64) — the Profile tab. Header card (Your Posts +
  * Edit profile side by side) + account rows (Notifications, Saved → /saved,
  * Liked → /liked, Settings → /settings, Poster Mode → /applications,
  * Creator Studio → /studio, Sign out). The wall itself moved behind the
- * "Your Notices" button: a full-screen Modal hosts `CreatorFeed`, which
- * re-mounts (and so re-fetches) on every open.
+ * "Your Posts" button: a full-screen Modal hosts `CreatorFeed`, which
+ * re-mounts (and so re-fetches) on every open. Stats are buttons (spec §64):
+ * Posts opens that modal, Followers/Following their list screens. The
+ * profile refetches on every focus — so a post deleted on the detail screen
+ * behind you drops out of the live counts — and again when the modal closes
+ * (a Modal never loses navigation focus, so the focus effect alone would
+ * not see modal-internal deletes).
  */
 type Status = "loading" | "ready" | "error";
 
@@ -38,7 +43,7 @@ export default function ProfileScreen() {
   const [data, setData] = useState<ProfileResult | null>(null);
   const [status, setStatus] = useState<Status>("loading");
   const [error, setError] = useState<string | null>(null);
-  const [noticesOpen, setNoticesOpen] = useState(false);
+  const [postsOpen, setPostsOpen] = useState(false);
   const { palette, styles } = useStyles();
 
   const run = useCallback(async () => {
@@ -53,11 +58,29 @@ export default function ProfileScreen() {
     }
   }, [userId]);
 
-  useEffect(() => {
-    void (async () => {
-      await run();
-    })();
-  }, [run]);
+  useFocusEffect(
+    useCallback(() => {
+      void run();
+    }, [run]),
+  );
+
+  function onStatPress(stat: "posts" | "followers" | "following") {
+    if (stat === "posts") {
+      setPostsOpen(true);
+      return;
+    }
+    router.push({
+      pathname: stat === "followers" ? "/followers" : "/following",
+      params: { id: userId },
+    });
+  }
+
+  function closePosts() {
+    setPostsOpen(false);
+    // Refetch on close: deleting behind the modal must drop the post out of
+    // the live stats above.
+    void run();
+  }
 
   async function onSignOut() {
     // Drop this device's push token while the session still authorizes the
@@ -104,17 +127,19 @@ export default function ProfileScreen() {
         <ScrollView contentContainerStyle={styles.body}>
           <ProfileCard
             profile={data.profile}
+            postCount={data.postCount}
             followerCount={data.followerCount}
             followingCount={data.followingCount}
+            onStatPress={onStatPress}
             actions={
               <>
                 <Pressable
                   style={styles.secondaryButton}
-                  onPress={() => setNoticesOpen(true)}
+                  onPress={() => setPostsOpen(true)}
                   accessibilityRole="button"
-                  accessibilityLabel="Your notices"
+                  accessibilityLabel="Your posts"
                 >
-                  <Text style={styles.secondaryButtonText}>Your Notices</Text>
+                  <Text style={styles.secondaryButtonText}>Your Posts</Text>
                 </Pressable>
                 <Pressable
                   style={styles.primaryButton}
@@ -171,22 +196,22 @@ export default function ProfileScreen() {
       {/* The wall behind a button: children mount on open, so every visit
           re-fetches (new drafts included). */}
       <Modal
-        visible={noticesOpen}
+        visible={postsOpen}
         animationType="slide"
-        onRequestClose={() => setNoticesOpen(false)}
+        onRequestClose={closePosts}
       >
         <SafeAreaView style={styles.safe} edges={["top"]}>
           <View style={styles.header}>
             <View style={styles.topRow}>
               <Pressable
-                onPress={() => setNoticesOpen(false)}
+                onPress={closePosts}
                 style={styles.closeBtn}
                 accessibilityRole="button"
-                accessibilityLabel="Close your notices"
+                accessibilityLabel="Close your posts"
               >
                 <Ionicons name="close" size={22} color={palette.inkSoft} />
               </Pressable>
-              <Text style={styles.wordmark}>Your notices</Text>
+              <Text style={styles.wordmark}>Your posts</Text>
             </View>
           </View>
           <CreatorFeed

@@ -32,8 +32,9 @@ import { makeStyles } from "@app/lib/theme-context";
  * the Home spec excludes from refresh. The randomised tabs (For You,
  * Trending, Nearby) fetch a multi-page pool per request and reshuffle it
  * on every load, so a pull surfaces different posts instead of the
- * canonical page in a new order; For You additionally keeps followed
- * creators ahead of the rest.
+ * canonical page in a new order; For You additionally buckets fresh posts
+ * from followed (or your own) creators first, then fresh from everyone
+ * else, with already-viewed posts at the end.
  *
  * `nearby` receives the device fix the host requested on demand (§32) —
  * only when the user chose that tab, never on launch. The fix is kept in a
@@ -98,9 +99,10 @@ export function FeedList({
           },
           // Randomised walls pull a deep pool and reshuffle it on every
           // load, so a refresh shows different posts; For You additionally
-          // keeps followed creators ahead of the rest (both halves shuffled).
+          // orders the pool fresh-from-followed first, then fresh from
+          // everyone else, with viewed posts at the end.
           tab === "foryou"
-            ? { shuffle: true, followsFirst: true, poolPages: POOL_PAGES }
+            ? { shuffle: true, foryouOrder: true, poolPages: POOL_PAGES }
             : tab === "trending" || tab === "nearby"
               ? { shuffle: true, poolPages: POOL_PAGES }
               : undefined,

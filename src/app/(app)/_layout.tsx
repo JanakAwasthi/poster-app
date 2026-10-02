@@ -17,6 +17,8 @@ export default function AppLayout() {
       <Stack.Screen name="settings" options={{ title: "Settings" }} />
       <Stack.Screen name="saved" options={{ title: "Saved" }} />
       <Stack.Screen name="liked" options={{ title: "Liked" }} />
+      <Stack.Screen name="followers" options={{ title: "Followers" }} />
+      <Stack.Screen name="following" options={{ title: "Following" }} />
       <Stack.Screen name="applications" options={{ title: "Poster Mode" }} />
       <Stack.Screen name="studio" options={{ title: "Creator Studio" }} />
       <Stack.Screen name="messages/[id]" options={{ title: "Conversation" }} />
