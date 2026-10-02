@@ -270,6 +270,18 @@ export function deleteConversationLabel(error: string): string {
 }
 
 /**
+ * Zero the viewer's `conversation_participants` row for one thread
+ * (`last_read_at = now()`, `unread_count = 0`). PostgREST builders are
+ * lazy — the request only fires once awaited — so every mark-read site
+ * must go through this helper: a bare `void supabase.rpc(...)` never
+ * reaches the network. The RPC resolves with `{ error }`, never rejects,
+ * so callers may fire-and-forget the helper itself.
+ */
+export async function markConversationRead(conversationId: string): Promise<void> {
+  await supabase.rpc("mark_conversation_read", { p_conversation: conversationId });
+}
+
+/**
  * Tail of a conversation missed while the socket was down. Keyset on
  * `created_at > after` (strict); ascending, append-ready.
  */

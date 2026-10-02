@@ -25,14 +25,14 @@ import { makeStyles } from "@app/lib/theme-context";
  * client-side port of the web feed — same rows, cursors and ranking as
  * `poster/src/lib/actions/feed.ts`.
  *
- * The default filter is *none*: `tab` starts null (no pill active) and the
- * wall shows Latest under the shuffled, follows-first presentation — random
- * on every refresh, followed creators' notices on top, like Facebook's feed.
- * Tapping the active pill deselects back to the default wall; any other pill
- * pins its own (unshuffled) tab.
+ * The default filter is For You: `tab` starts `"foryou"` (its pill active)
+ * and the wall runs that query under the shuffled, follows-first
+ * presentation — random on every refresh, followed creators' notices on
+ * top, like Facebook's feed. The ribbon orders the pills For You, Latest,
+ * Trending, Nearby; pull-to-refresh works on every filter except Latest.
  *
  * Header: the Poster title + search + bell stay pinned at the top; the
- * filter ribbon (Latest/Trending/Nearby/For You) collapses upward while
+ * filter ribbon (For You/Latest/Trending/Nearby) collapses upward while
  * scrolling down and slides back in on scroll-up or at the top — a pure
  * Animated height/opacity driven by the list's raw scroll events, no
  * re-renders. City no longer has a pill here — it lives on Explore's
@@ -48,10 +48,10 @@ import { makeStyles } from "@app/lib/theme-context";
  * state — mobile splits permission-off from fix-failed, per §32).
  */
 const TABS: { key: FeedTab; label: string }[] = [
+  { key: "foryou", label: "For You" },
   { key: "latest", label: "Latest" },
   { key: "trending", label: "Trending" },
   { key: "nearby", label: "Nearby" },
-  { key: "foryou", label: "For You" },
 ];
 
 /** Ribbon track height: pill (14px padding + ~16px line) plus slack. */
@@ -62,7 +62,7 @@ const SCROLL_DEADZONE = 6;
 export default function HomeScreen() {
   const { user } = useAuth();
   const { styles } = useStyles();
-  const [tab, setTab] = useState<FeedTab | null>(null);
+  const [tab, setTab] = useState<FeedTab>("foryou");
   const [fix, setFix] = useState<DeviceFix | null>(null);
   const [geo, setGeo] = useState<"ok" | "denied" | "blocked" | "unavailable" | null>(
     null,
@@ -158,10 +158,8 @@ export default function HomeScreen() {
   }
 
   function chooseTab(key: FeedTab) {
-    // Tap the active pill to deselect back to the default (shuffled) wall.
-    const next = tab === key ? null : key;
-    setTab(next);
-    if (next === "nearby") void ensureFix();
+    setTab(key);
+    if (key === "nearby") void ensureFix();
   }
 
   function retryFix() {
@@ -230,7 +228,7 @@ export default function HomeScreen() {
       </View>
 
       <FeedList
-        key={`${tab ?? "default"}:${cityVersion}`}
+        key={`${tab}:${cityVersion}`}
         tab={tab}
         fix={fix}
         geo={geo}

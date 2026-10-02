@@ -81,9 +81,13 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       void AsyncStorage.setItem(STORAGE_KEY, next);
       if (userId) {
         // Best-effort sync — the local cache already carries the choice.
-        void supabase
-          .from("user_preferences")
-          .upsert({ user_id: userId, theme: next }, { onConflict: "user_id" });
+        // Awaited inside the IIFE: a bare builder is lazy and would never
+        // reach the network; the RPC-style upsert never rejects anyway.
+        void (async () => {
+          await supabase
+            .from("user_preferences")
+            .upsert({ user_id: userId, theme: next }, { onConflict: "user_id" });
+        })();
       }
     },
     [userId],

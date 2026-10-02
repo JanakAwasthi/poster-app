@@ -19,6 +19,7 @@ import {
   deleteConversation,
   deleteConversationLabel,
   loadConversationRows,
+  markConversationRead,
 } from "@app/lib/messages-client";
 import { makeStyles } from "@app/lib/theme-context";
 import { freshChannel } from "@app/lib/supabase/channels";
@@ -135,9 +136,10 @@ export default function MessagesScreen() {
     );
     // Belt-and-braces: zero the server-side counter at tap time, not only
     // inside the thread — closes the window where the badge lingers if the
-    // thread screen's own call races or the push is interrupted. Supabase
-    // builders resolve with `{ error }`, never reject, so fire-and-forget.
-    void supabase.rpc("mark_conversation_read", { p_conversation: row.id });
+    // thread screen's own call races or the push is interrupted. The RPC
+    // resolves with `{ error }`, never rejects, so fire-and-forget the
+    // helper (a bare `supabase.rpc(...)` builder would never fire at all).
+    void markConversationRead(row.id);
     router.push({ pathname: "/messages/[id]", params: { id: row.id } });
   }
 

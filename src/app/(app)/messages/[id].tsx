@@ -27,6 +27,7 @@ import {
   loadMessagesSince,
   loadOlderMessages,
   loadThread,
+  markConversationRead,
   sendMessage,
   toggleMessageReaction,
   SEND_MESSAGES,
@@ -162,9 +163,7 @@ export default function ConversationThreadScreen() {
     setHasMore(ready ? ready.hasMore : false);
     setStatus(snapshot.status);
     if (ready) {
-      void supabase.rpc("mark_conversation_read", {
-        p_conversation: conversationId,
-      });
+      void markConversationRead(conversationId);
     }
   }, [conversationId]);
 
@@ -208,9 +207,7 @@ export default function ConversationThreadScreen() {
           );
           // The thread is open, so we are reading this conversation now —
           // clear its inbox badge (idempotent; covers the peer's send).
-          void supabase.rpc("mark_conversation_read", {
-            p_conversation: conversationId,
-          });
+          void markConversationRead(conversationId);
         },
       )
       // A soft delete lands as a row UPDATE: stamp it locally, keeping the

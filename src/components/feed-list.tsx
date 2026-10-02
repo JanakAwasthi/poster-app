@@ -20,14 +20,19 @@ import { makeStyles } from "@app/lib/theme-context";
 
 /**
  * The wall's list half — keyset infinite scroll, pull-to-refresh and the
- * per-tab empty/error states, shared by the Home chips (Latest/Trending/
- * Nearby/For You) and the Profile-opened Saved/Liked screens.
+ * per-tab empty/error states, shared by the Home chips (For You/Latest/
+ * Trending/Nearby) and the Profile-opened Saved/Liked screens.
  *
  * The list lives in a child remounted with `key={tab}` (callers fold any
  * other invalidation, such as a city change, into their own key) so
  * switching tabs resets items, cursors and status to their initial values
  * by construction — no setState inside effects, no stale rows from the
  * previous tab.
+ *
+ * Pull-to-refresh is offered on every tab except `latest` — the one filter
+ * the Home spec excludes from refresh. Refresh (and first load) of the
+ * default For You wall runs under the shuffled, follows-first presentation,
+ * so a pull visibly reloads the feed.
  *
  * `nearby` receives the device fix the host requested on demand (§32) —
  * only when the user chose that tab, never on launch. The fix is kept in a
@@ -55,9 +60,8 @@ export function FeedList({
   onRetryFix,
   onScroll,
 }: {
-  /** `null` is the Home default wall: Latest under the shuffled,
-   * follows-first presentation (no filter pill active). */
-  tab: FeedTab | null;
+  /** The active Home chip (`foryou` is the default wall) or a Saved/Liked screen. */
+  tab: FeedTab;
   fix: DeviceFix | null;
   geo: "denied" | "blocked" | "unavailable" | "ok" | null;
   locating: boolean;
@@ -83,12 +87,14 @@ export function FeedList({
       try {
         const page = await loadFeedPage(
           {
-            tab: tab ?? "latest",
+            tab,
             cursor: mode === "more" ? cursorRef.current : null,
             lat: fix?.ok === true ? fix.lat : undefined,
             lng: fix?.ok === true ? fix.lng : undefined,
           },
-          tab === null ? { shuffle: true, followsFirst: true } : undefined,
+          // The default wall's Facebook-like presentation: followed
+          // creators lead, the rest reshuffle on every load and refresh.
+          tab === "foryou" ? { shuffle: true, followsFirst: true } : undefined,
         );
         if (requestId !== requestRef.current) return;
         cursorRef.current = page.nextCursor;
@@ -141,7 +147,13 @@ export function FeedList({
         status === "ready" && items.length === 0 ? styles.emptyContent : styles.listContent
       }
       refreshControl={
-        <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={palette.stone} />
+        tab === "latest" ? undefined : (
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={palette.stone}
+          />
+        )
       }
       onEndReachedThreshold={0.5}
       onEndReached={onEndReached}
