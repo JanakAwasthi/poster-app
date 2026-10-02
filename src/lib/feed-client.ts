@@ -85,11 +85,6 @@ function decodeOffset(cursor: string | null | undefined): number {
   return Number.isFinite(value) && value > 0 ? value : 0;
 }
 
-/** Quote a literal for use inside a PostgREST `or=(...)` filter. */
-function orLiteral(value: string): string {
-  return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
-}
-
 /** Trimmed search text, or null when the query is empty. */
 function normalizedQ(q: string | undefined): string | null {
   const trimmed = q?.trim();
@@ -151,7 +146,7 @@ function activePublic() {
 async function selectPage(
   query: FeedQuery,
   userId: string | null,
-  profileCity: string | null,
+  pageSize: number,
 ): Promise<PageResult> {
   const q = normalizedQ(query.q);
   const category = await resolveCategoryId(query.cat);
@@ -159,18 +154,22 @@ async function selectPage(
 
   switch (query.tab) {
     case "trending":
-      return trendingPage(query, q, category.id);
+      return trendingPage(query, q, category.id, pageSize);
     case "nearby":
-      return nearbyPage(query, q, category.id);
+      return nearbyPage(query, q, category.id, pageSize);
     case "foryou":
-      return forYouPage(query, userId, profileCity, q, category.id);
+      // The default wall holds every active public post — personalisation
+      // lives in the presentation pass (follows-first + pool reshuffle),
+      // never as a query filter, so the wall can never shrink to the
+      // viewer's follows or city.
+      return latestPage(query, q, category.id, pageSize);
     case "saved":
-      return savedPage(query, userId);
+      return savedPage(query, userId, pageSize);
     case "liked":
-      return likedPage(query, userId);
+      return likedPage(query, userId, pageSize);
     case "latest":
     default:
-      return latestPage(query, q, category.id);
+      return latestPage(query, q, category.id, pageSize);
   }
 }
 
@@ -180,7 +179,11 @@ async function selectPage(
  * cursor carries the save time so re-saving an item cannot loop the page.
  * Embedded poster rows come back null when RLS hides them; those are dropped.
  */
-async function savedPage(query: FeedQuery, userId: string | null): Promise<PageResult> {
+async function savedPage(
+  query: FeedQuery,
+  userId: string | null,
+  pageSize: number,
+): Promise<PageResult> {
   if (!userId) return { rows: [], nextCursor: null };
 
   const cursor = decodeCursor(query.cursor);
@@ -200,7 +203,7 @@ async function savedPage(query: FeedQuery, userId: string | null): Promise<PageR
   const { data, error } = await builder
     .order("created_at", { ascending: false })
     .order("poster_id", { ascending: false })
-    .limit(FEED_PAGE_SIZE + 1);
+    .limit(pageSize + 1);
   if (error) throw error;
 
   type SavedRow = RawRow & { saved_at: string; poster: RawRow | null };
@@ -208,7 +211,7 @@ async function savedPage(query: FeedQuery, userId: string | null): Promise<PageR
     .filter((row) => row.poster !== null)
     .map((row) => ({ ...row.poster, saved_at: row.saved_at }) as SavedRow);
 
-  return paginate(rows, (row) => `${row.saved_at}|${row.id}`, 0);
+  return paginate(rows, (row) => `${row.saved_at}|${row.id}`, 0, pageSize);
 }
 
 /**
@@ -217,7 +220,11 @@ async function savedPage(query: FeedQuery, userId: string | null): Promise<PageR
  * `created_at` (when they liked it), not the poster's, and hidden/removed
  * embedded posters drop out when RLS nulls them.
  */
-async function likedPage(query: FeedQuery, userId: string | null): Promise<PageResult> {
+async function likedPage(
+  query: FeedQuery,
+  userId: string | null,
+  pageSize: number,
+): Promise<PageResult> {
   if (!userId) return { rows: [], nextCursor: null };
 
   const cursor = decodeCursor(query.cursor);
@@ -237,7 +244,7 @@ async function likedPage(query: FeedQuery, userId: string | null): Promise<PageR
   const { data, error } = await builder
     .order("created_at", { ascending: false })
     .order("poster_id", { ascending: false })
-    .limit(FEED_PAGE_SIZE + 1);
+    .limit(pageSize + 1);
   if (error) throw error;
 
   type LikedRow = RawRow & { liked_at: string; poster: RawRow | null };
@@ -245,7 +252,7 @@ async function likedPage(query: FeedQuery, userId: string | null): Promise<PageR
     .filter((row) => row.poster !== null)
     .map((row) => ({ ...row.poster, liked_at: row.liked_at }) as LikedRow);
 
-  return paginate(rows, (row) => `${row.liked_at}|${row.id}`, 0);
+  return paginate(rows, (row) => `${row.liked_at}|${row.id}`, 0, pageSize);
 }
 
 /** `created_at desc`, cut at the cursor and excluding the cursor row itself. */
@@ -253,6 +260,7 @@ async function latestPage(
   query: FeedQuery,
   q: string | null,
   categoryId: string | null,
+  pageSize: number,
 ): Promise<PageResult> {
   // Search goes through the `search_posters` RPC (it matches title, body,
   // place, tags, category and creator names — things an `.ilike` chain
@@ -267,7 +275,12 @@ async function latestPage(
     const rows = ((data ?? []) as unknown as RawRow[]).filter(
       (row) => !categoryId || row.category_id === categoryId,
     );
-    return paginate(rows, (_row, index) => `off:${index + 1}`, decodeOffset(query.cursor));
+    return paginate(
+      rows,
+      (_row, index) => `off:${index + 1}`,
+      decodeOffset(query.cursor),
+      pageSize,
+    );
   }
 
   const cursor = decodeCursor(query.cursor);
@@ -285,58 +298,14 @@ async function latestPage(
   const { data, error } = await builder
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
-    .limit(FEED_PAGE_SIZE + 1);
+    .limit(pageSize + 1);
   if (error) throw error;
 
-  return paginate((data ?? []) as unknown as RawRow[], (row) =>
-    encodeCursor(row),
-  );
-}
-
-/**
- * Followed creators first, then your city. Falls back to Latest when the
- * viewer follows nobody and has set no city — an empty wall is worse than a
- * generic one.
- */
-async function forYouPage(
-  query: FeedQuery,
-  userId: string | null,
-  profileCity: string | null,
-  q: string | null,
-  categoryId: string | null,
-): Promise<PageResult> {
-  // Text search outranks personalisation: with a query, "For you" behaves
-  // like the search-backed latest wall rather than silently dropping it.
-  if (q) return latestPage(query, q, categoryId);
-  if (!userId) return latestPage(query, q, categoryId);
-
-  const { data: follows } = await supabase
-    .from("follows")
-    .select("followee_id")
-    .eq("follower_id", userId)
-    .limit(500);
-
-  const clauses = [
-    ...(follows ?? []).map((row) => `creator_id.in.(${row.followee_id})`),
-    ...(profileCity ? [`city.eq.${orLiteral(profileCity)}`] : []),
-  ];
-  if (clauses.length === 0) return latestPage(query, q, categoryId);
-
-  const cursor = decodeCursor(query.cursor);
-  let builder = activePublic().or(clauses.join(","));
-  if (categoryId) builder = builder.eq("category_id", categoryId);
-  if (cursor) {
-    builder = builder.lte("created_at", cursor.createdAt).neq("id", cursor.id);
-  }
-
-  const { data, error } = await builder
-    .order("created_at", { ascending: false })
-    .order("id", { ascending: false })
-    .limit(FEED_PAGE_SIZE + 1);
-  if (error) throw error;
-
-  return paginate((data ?? []) as unknown as RawRow[], (row) =>
-    encodeCursor(row),
+  return paginate(
+    (data ?? []) as unknown as RawRow[],
+    (row) => encodeCursor(row),
+    0,
+    pageSize,
   );
 }
 
@@ -349,6 +318,7 @@ async function trendingPage(
   query: FeedQuery,
   q: string | null,
   categoryId: string | null,
+  pageSize: number,
 ): Promise<PageResult> {
   const since = new Date(Date.now() - TRENDING_WINDOW_MS).toISOString();
 
@@ -382,7 +352,7 @@ async function trendingPage(
     .map(({ row }) => row);
 
   const offset = decodeOffset(query.cursor);
-  return paginate(ranked, (_row, index) => `off:${index + 1}`, offset);
+  return paginate(ranked, (_row, index) => `off:${index + 1}`, offset, pageSize);
 }
 
 function trendingScore(row: RawRow): number {
@@ -406,6 +376,7 @@ async function nearbyPage(
   query: FeedQuery,
   q: string | null,
   categoryId: string | null,
+  pageSize: number,
 ): Promise<PageResult> {
   const { lat, lng } = query;
   if (typeof lat !== "number" || typeof lng !== "number") {
@@ -429,26 +400,29 @@ async function nearbyPage(
   );
 
   const offset = decodeOffset(query.cursor);
-  return paginate(rows, (_row, index) => `off:${index + 1}`, offset);
+  return paginate(rows, (_row, index) => `off:${index + 1}`, offset, pageSize);
 }
 
 /**
- * Splits a candidate list at `offset`, hands back one page, and returns the
- * cursor for the page after it. `cursorOf` receives the index in the full
- * list so offset cursors keep counting across requests.
+ * Splits a candidate list at `offset`, hands back one page of `pageSize`
+ * rows (the randomised tabs request several pages at once so their
+ * presentation pass has a pool to reshuffle), and returns the cursor for
+ * the page after it. `cursorOf` receives the index in the full list so
+ * offset cursors keep counting across requests.
  */
 function paginate<T extends { id: string; created_at: string }>(
   rows: T[],
   cursorOf: (row: T, index: number) => string,
   offset = 0,
+  pageSize = FEED_PAGE_SIZE,
 ): PageResult {
   const window = offset > 0 ? rows.slice(offset) : rows;
-  const page = window.slice(0, FEED_PAGE_SIZE);
+  const page = window.slice(0, pageSize);
   const last = page.at(-1);
   return {
     rows: page,
     nextCursor:
-      window.length > FEED_PAGE_SIZE && last
+      window.length > pageSize && last
         ? cursorOf(last, offset + page.length - 1)
         : null,
   };
@@ -535,15 +509,6 @@ async function attachViewerState(
   }
 }
 
-async function fetchProfileCity(userId: string): Promise<string | null> {
-  const { data } = await supabase
-    .from("profiles")
-    .select("city")
-    .eq("id", userId)
-    .maybeSingle();
-  return data?.city ?? null;
-}
-
 /**
  * One creator's wall (profile page). Visibility is left entirely to RLS:
  * `posters_select` already narrows to active+public posts for everyone
@@ -602,14 +567,17 @@ function shuffleInPlace<T>(rows: T[]): void {
 
 export async function loadFeedPage(
   query: FeedQuery,
-  opts?: { shuffle?: boolean; followsFirst?: boolean },
+  opts?: { shuffle?: boolean; followsFirst?: boolean; poolPages?: number },
 ): Promise<FeedPage> {
   const { data: sessionData } = await supabase.auth.getSession();
   const userId = sessionData.session?.user.id ?? null;
-  const profileCity =
-    userId && query.tab === "foryou" ? await fetchProfileCity(userId) : null;
 
-  const { rows, nextCursor } = await selectPage(query, userId, profileCity);
+  // One request fetches `poolPages` pages of rows, so the presentation pass
+  // reshuffles a deep pool: a single canonical page can only reorder
+  // itself, which reads as "refresh did nothing" on a stable ranking.
+  const pageSize = FEED_PAGE_SIZE * Math.max(1, opts?.poolPages ?? 1);
+
+  const { rows, nextCursor } = await selectPage(query, userId, pageSize);
 
   let items = rows.map((row) => ({
     ...(row as FeedItem),
@@ -634,17 +602,18 @@ export async function loadFeedPage(
 }
 
 /**
- * Splits a page so notices from followed creators come first (in server
- * order) and shuffles the rest — the default Home wall's "Facebook-like"
- * presentation. Cursor-independent, so it stays display-only; a failed
- * follows lookup degrades to a plain shuffle rather than losing randomness.
+ * Splits the pool so notices from followed creators come first and shuffles
+ * both halves — the default For You wall's "Facebook-like" presentation.
+ * Shuffling the followed half too means a refresh still surfaces different
+ * posts even when followed creators fill the pool. Cursor-independent, so it
+ * stays display-only; a failed follows lookup degrades to a plain shuffle
+ * rather than losing randomness.
  */
 async function followsFirst(items: FeedItem[], userId: string): Promise<FeedItem[]> {
   const creatorIds = [...new Set(items.map((item) => item.creator_id))];
   const followed = new Set<string>();
   try {
-    // Same table/columns as forYouPage's follow lookup, but scoped to just
-    // the creators on this page — one small query either way.
+    // Scoped to just the creators in this pool — one small query either way.
     const { data, error } = await supabase
       .from("follows")
       .select("followee_id")
@@ -660,6 +629,7 @@ async function followsFirst(items: FeedItem[], userId: string): Promise<FeedItem
 
   const leading = items.filter((item) => followed.has(item.creator_id));
   const rest = items.filter((item) => !followed.has(item.creator_id));
+  shuffleInPlace(leading);
   shuffleInPlace(rest);
   return [...leading, ...rest];
 }

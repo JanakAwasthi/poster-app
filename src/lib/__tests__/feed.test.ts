@@ -158,6 +158,65 @@ describe("loadFeedPage — latest wall", () => {
   });
 });
 
+describe("loadFeedPage — For You default wall", () => {
+  it("serves every active public post, with no follows/city filter", async () => {
+    const all = rows(6);
+    mock.configure({
+      session: { user: { id: VIEWER } },
+      tables: {
+        posters: { data: all },
+        poster_likes: { data: [] },
+        saved_posters: { data: [] },
+        follows: { data: [{ followee_id: all[0].creator_id }] },
+      },
+    });
+
+    const page = await loadFeedPage({ tab: "foryou" });
+
+    expect(page.items.map((item) => item.id)).toEqual(all.map((row) => row.id));
+    // The old query filtered to follows OR city; the wall no longer does.
+    expect(mock.callsTo("posters").some((call) => call.method === "or")).toBe(false);
+    // …and no profile-city lookup feeds it either.
+    expect(mock.callsTo("profiles")).toHaveLength(0);
+  });
+
+  it("keeps followed creators ahead of the rest under followsFirst", async () => {
+    const all = rows(6);
+    mock.configure({
+      session: { user: { id: VIEWER } },
+      tables: {
+        posters: { data: all },
+        poster_likes: { data: [] },
+        saved_posters: { data: [] },
+        follows: { data: [{ followee_id: all[0].creator_id }] },
+      },
+    });
+
+    const page = await loadFeedPage(
+      { tab: "foryou" },
+      { shuffle: true, followsFirst: true },
+    );
+
+    expect(page.items).toHaveLength(all.length);
+    expect(page.items[0].id).toBe(all[0].id);
+    expect(page.items.map((item) => item.id).sort()).toEqual(
+      all.map((row) => row.id).sort(),
+    );
+  });
+
+  it("fetches a multi-page pool when opts ask for one", async () => {
+    const all = rows(FEED_PAGE_SIZE * 3 + 5);
+    mock.configure({ session: null, tables: { posters: { data: all } } });
+
+    const page = await loadFeedPage({ tab: "foryou" }, { poolPages: 3 });
+
+    expect(page.items).toHaveLength(FEED_PAGE_SIZE * 3);
+    const limits = mock.callsTo("posters").filter((call) => call.method === "limit");
+    expect(limits.at(-1)?.args[0]).toBe(FEED_PAGE_SIZE * 3 + 1);
+    expect(page.nextCursor).not.toBeNull();
+  });
+});
+
 describe("loadFeedPage — viewer enrichment", () => {
   it("attaches liked/saved/follow flags for the signed-in viewer", async () => {
     const all = rows(1);

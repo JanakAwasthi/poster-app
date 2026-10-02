@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
-import { router, useFocusEffect } from "expo-router";
-import { useCallback, useRef, useState } from "react";
+import { router } from "expo-router";
+import { useRef, useState } from "react";
 import {
   Animated,
   Pressable,
@@ -15,9 +15,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import type { FeedTab } from "@/lib/feed";
 import { FeedList } from "@app/components/feed-list";
 import { NotificationBell } from "@app/components/notification-bell";
-import { useAuth } from "@app/lib/auth-context";
 import { requestDeviceFix, type DeviceFix } from "@app/lib/location";
-import { supabase } from "@app/lib/supabase/client";
 import { makeStyles } from "@app/lib/theme-context";
 
 /**
@@ -26,20 +24,20 @@ import { makeStyles } from "@app/lib/theme-context";
  * `poster/src/lib/actions/feed.ts`.
  *
  * The default filter is For You: `tab` starts `"foryou"` (its pill active)
- * and the wall runs that query under the shuffled, follows-first
- * presentation — random on every refresh, followed creators' notices on
- * top, like Facebook's feed. The ribbon orders the pills For You, Latest,
- * Trending, Nearby; pull-to-refresh works on every filter except Latest.
+ * and the wall runs every active public post under the shuffled,
+ * follows-first presentation over a three-page pool — each load and
+ * refresh surfaces different posts, with followed creators' notices still
+ * leading, like Facebook's feed. The ribbon orders the pills For You,
+ * Latest, Trending, Nearby; pull-to-refresh works on every filter except
+ * Latest.
  *
  * Header: the Poster title + search + bell stay pinned at the top; the
  * filter ribbon (For You/Latest/Trending/Nearby) collapses upward while
  * scrolling down and slides back in on scroll-up or at the top — a pure
  * Animated height/opacity driven by the list's raw scroll events, no
  * re-renders. City no longer has a pill here — it lives on Explore's
- * location chip and in Settings (Location), and returning to this screen
- * re-checks `profiles.city`, remounting For You only when it actually
- * changed. Saved/Liked moved to Profile as pushed screens over the same
- * queries.
+ * location chip and in Settings (Location). Saved/Liked moved to Profile
+ * as pushed screens over the same queries.
  *
  * `nearby` asks for a device fix on demand (§32) — only when the user
  * chooses the tab, never on launch. The fix is kept in a ref so refreshes
@@ -60,7 +58,6 @@ const RIBBON_HEIGHT = 32;
 const SCROLL_DEADZONE = 6;
 
 export default function HomeScreen() {
-  const { user } = useAuth();
   const { styles } = useStyles();
   const [tab, setTab] = useState<FeedTab>("foryou");
   const [fix, setFix] = useState<DeviceFix | null>(null);
@@ -68,14 +65,9 @@ export default function HomeScreen() {
     null,
   );
   const [locating, setLocating] = useState(false);
-  const [cityVersion, setCityVersion] = useState(0);
 
   const fixRef = useRef<DeviceFix | null>(null);
   const locatingRef = useRef(false);
-  // The last profile city we saw — focus re-reads it and bumps the feed
-  // version only when the value actually changed.
-  const cityRef = useRef<string | null>(null);
-  const cityLoadedRef = useRef(false);
 
   // Ribbon collapse: 1 = shown, 0 = hidden. Driven purely by scroll
   // direction through Animated (JS driver — height needs it), so scrolling
@@ -109,35 +101,6 @@ export default function HomeScreen() {
     if (dy > SCROLL_DEADZONE) setRibbonHidden(true);
     else if (dy < -SCROLL_DEADZONE) setRibbonHidden(false);
   }
-
-  // The viewer's own city (the same row Explore's sheet and web settings
-  // edit), re-checked every time the wall regains focus so a change made
-  // elsewhere remounts For You immediately instead of waiting for a restart.
-  useFocusEffect(
-    useCallback(() => {
-      if (!user) return;
-      let cancelled = false;
-      void supabase
-        .from("profiles")
-        .select("city")
-        .eq("id", user.id)
-        .maybeSingle()
-        .then(({ data }) => {
-          if (cancelled) return;
-          const next = data?.city ?? null;
-          const first = !cityLoadedRef.current;
-          const changed = cityRef.current !== next;
-          cityLoadedRef.current = true;
-          cityRef.current = next;
-          if (!first && changed) {
-            setCityVersion((n) => n + 1);
-          }
-        });
-      return () => {
-        cancelled = true;
-      };
-    }, [user]),
-  );
 
   // §32: the fix is requested exactly when the user chooses Nearby — a tap,
   // never on launch. It lives up here so it survives the FeedList remount a
@@ -228,7 +191,7 @@ export default function HomeScreen() {
       </View>
 
       <FeedList
-        key={`${tab}:${cityVersion}`}
+        key={tab}
         tab={tab}
         fix={fix}
         geo={geo}

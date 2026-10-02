@@ -23,16 +23,17 @@ import { makeStyles } from "@app/lib/theme-context";
  * per-tab empty/error states, shared by the Home chips (For You/Latest/
  * Trending/Nearby) and the Profile-opened Saved/Liked screens.
  *
- * The list lives in a child remounted with `key={tab}` (callers fold any
- * other invalidation, such as a city change, into their own key) so
- * switching tabs resets items, cursors and status to their initial values
- * by construction — no setState inside effects, no stale rows from the
+ * The list lives in a child remounted with `key={tab}` so switching tabs
+ * resets items, cursors and status to their initial values by
+ * construction — no setState inside effects, no stale rows from the
  * previous tab.
  *
  * Pull-to-refresh is offered on every tab except `latest` — the one filter
- * the Home spec excludes from refresh. Refresh (and first load) of the
- * default For You wall runs under the shuffled, follows-first presentation,
- * so a pull visibly reloads the feed.
+ * the Home spec excludes from refresh. The randomised tabs (For You,
+ * Trending, Nearby) fetch a multi-page pool per request and reshuffle it
+ * on every load, so a pull surfaces different posts instead of the
+ * canonical page in a new order; For You additionally keeps followed
+ * creators ahead of the rest.
  *
  * `nearby` receives the device fix the host requested on demand (§32) —
  * only when the user chose that tab, never on launch. The fix is kept in a
@@ -46,6 +47,9 @@ import { makeStyles } from "@app/lib/theme-context";
  */
 type Status = "loading" | "ready" | "error";
 type Mode = "reset" | "refresh" | "more";
+
+/** Pages fetched per request on the randomised tabs — the reshuffle pool. */
+const POOL_PAGES = 3;
 
 function mergeItems(prev: FeedItem[], next: FeedItem[]): FeedItem[] {
   const seen = new Set(prev.map((item) => item.id));
@@ -92,9 +96,14 @@ export function FeedList({
             lat: fix?.ok === true ? fix.lat : undefined,
             lng: fix?.ok === true ? fix.lng : undefined,
           },
-          // The default wall's Facebook-like presentation: followed
-          // creators lead, the rest reshuffle on every load and refresh.
-          tab === "foryou" ? { shuffle: true, followsFirst: true } : undefined,
+          // Randomised walls pull a deep pool and reshuffle it on every
+          // load, so a refresh shows different posts; For You additionally
+          // keeps followed creators ahead of the rest (both halves shuffled).
+          tab === "foryou"
+            ? { shuffle: true, followsFirst: true, poolPages: POOL_PAGES }
+            : tab === "trending" || tab === "nearby"
+              ? { shuffle: true, poolPages: POOL_PAGES }
+              : undefined,
         );
         if (requestId !== requestRef.current) return;
         cursorRef.current = page.nextCursor;
