@@ -7,7 +7,7 @@ import type { CategoryRow, ProfileRow } from "@/lib/db-types";
  * server-action module may only export async functions.
  */
 
-export const FEED_TABS = ["latest", "trending", "nearby", "foryou"] as const;
+export const FEED_TABS = ["foryou", "latest", "trending", "nearby"] as const;
 /**
  * `saved` and `liked` are FeedTabs too, but they never appear in the wall's
  * tab bars — each owns its own route (/saved, tabs "Saved | Liked") and is
