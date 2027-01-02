@@ -83,6 +83,9 @@ export type FeedItem = {
 export type FeedPage = {
   items: FeedItem[];
   nextCursor: string | null;
+  /** For-you shuffle seed for this load (also carried in the cursor), so
+   *  clients can key scroll-restores to one refresh's ordering. */
+  seed?: string | null;
 };
 
 /**
